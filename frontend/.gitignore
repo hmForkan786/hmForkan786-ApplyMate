@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Production builds
+dist/
+dist-ssr/
+
+# Vite cache
+.vite/
+
+# Local environment files
+*.local
+.env
+.env.*
+
+# Keep the example environment file
+!.env.example
+
+# TypeScript build information
+*.tsbuildinfo
