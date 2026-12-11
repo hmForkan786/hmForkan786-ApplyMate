@@ -2,7 +2,9 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Role;
 use App\Models\User;
+use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
@@ -13,58 +15,80 @@ use function Laravel\Prompts\text;
 class CreateAdminUser extends Command
 {
     /**
-     * Narrowly scoped interactive provisioning for exactly one dedicated admin user.
+     * Narrowly scoped provisioning for exactly one dedicated admin user.
      * Never hardcodes credentials and never modifies existing users.
+     *
+     * Values are resolved in this order: CLI options, APPLYMATE_ADMIN_*
+     * environment variables, then interactive prompts (when attached to a
+     * terminal). The legacy name `app:create-admin-user` remains an alias.
      */
-    protected $signature = 'app:create-admin-user';
+    protected $signature = 'applymate:create-admin {--name=} {--email=} {--password=} {--super-admin : Grant the super-admin role instead of admin}';
 
-    protected $description = 'Interactively create one new dedicated admin user (does not modify existing users)';
+    protected $aliases = ['app:create-admin-user'];
+
+    protected $description = 'Create one new dedicated admin user from options, environment, or interactive prompts (does not modify existing users)';
 
     public function handle(): int
     {
-        $this->info('Create a dedicated ApplyMate admin account (interactive).');
-        $this->line('This will create exactly one NEW user with admin authorization.');
-        $this->line('Existing users will not be modified.');
+        $interactive = $this->input->isInteractive();
 
-        $name = trim((string) text(
-            label: 'Admin display name',
-            required: 'Display name is required.',
-            validate: fn (string $value) => trim($value) === '' ? 'Display name is required.' : null,
-        ));
+        $name = trim((string) ($this->option('name') ?: env('APPLYMATE_ADMIN_NAME', '')));
+        if ($name === '' && $interactive) {
+            $name = trim((string) text(
+                label: 'Admin display name',
+                required: 'Display name is required.',
+                validate: fn (string $value) => trim($value) === '' ? 'Display name is required.' : null,
+            ));
+        }
 
-        $email = trim((string) text(
-            label: 'Admin email address',
-            required: 'Email address is required.',
-            validate: function (string $value): ?string {
-                $value = trim($value);
-                $v = Validator::make(['email' => $value], ['email' => ['required', 'email', 'max:255']]);
-                if ($v->fails()) {
-                    return $v->errors()->first('email') ?: 'A valid email address is required.';
-                }
-                if (User::where('email', $value)->exists()) {
-                    return 'That email address is already registered.';
-                }
-                return null;
-            },
-        ));
+        $email = trim((string) ($this->option('email') ?: env('APPLYMATE_ADMIN_EMAIL', '')));
+        if ($email === '' && $interactive) {
+            $email = trim((string) text(
+                label: 'Admin email address',
+                required: 'Email address is required.',
+                validate: function (string $value): ?string {
+                    $value = trim($value);
+                    $v = Validator::make(['email' => $value], ['email' => ['required', 'email', 'max:255']]);
+                    if ($v->fails()) {
+                        return $v->errors()->first('email') ?: 'A valid email address is required.';
+                    }
+                    if (User::where('email', $value)->exists()) {
+                        return 'That email address is already registered.';
+                    }
+                    return null;
+                },
+            ));
+        }
 
-        $pwd = (string) password(
-            label: 'Admin password',
-            required: 'Password is required.',
-            validate: fn (string $value) => strlen($value) < 8 ? 'Password must be at least 8 characters.' : null,
-        );
+        $pwd = (string) ($this->option('password') ?: env('APPLYMATE_ADMIN_PASSWORD', ''));
+        $confirmRequired = false;
+        if ($pwd === '' && $interactive) {
+            $pwd = (string) password(
+                label: 'Admin password',
+                required: 'Password is required.',
+                validate: fn (string $value) => strlen($value) < 8 ? 'Password must be at least 8 characters.' : null,
+            );
+            $confirmRequired = true;
+        }
 
-        $confirm = (string) password(
-            label: 'Confirm admin password',
-            required: 'Password confirmation is required.',
-        );
+        if ($name === '' || $email === '' || $pwd === '') {
+            $this->error('Missing required admin values. Provide --name/--email/--password, set APPLYMATE_ADMIN_NAME, APPLYMATE_ADMIN_EMAIL and APPLYMATE_ADMIN_PASSWORD, or run interactively.');
 
-        if (! hash_equals($pwd, $confirm)) {
-            $this->error('Passwords do not match. No account was created.');
             return self::FAILURE;
         }
 
-        // Final uniqueness/validation guard before creation.
+        if ($confirmRequired) {
+            $confirm = (string) password(
+                label: 'Confirm admin password',
+                required: 'Password confirmation is required.',
+            );
+            if (! hash_equals($pwd, $confirm)) {
+                $this->error('Passwords do not match. No account was created.');
+
+                return self::FAILURE;
+            }
+        }
+
         $validator = Validator::make(
             ['name' => $name, 'email' => $email, 'password' => $pwd],
             [
@@ -78,13 +102,15 @@ class CreateAdminUser extends Command
                 $this->error($msg);
             }
             $this->error('No account was created.');
+
             return self::FAILURE;
         }
 
-        if (User::where('email', $email)->exists()) {
-            $this->error('That email address is already registered. No account was created.');
-            return self::FAILURE;
-        }
+        // Idempotent: roles/permissions exist before the role is attached,
+        // even on a database that was migrated before RBAC seeding ran.
+        (new RolesAndPermissionsSeeder)->run();
+
+        $roleName = $this->option('super-admin') ? 'super-admin' : 'admin';
 
         $user = User::create([
             'name' => $name,
@@ -93,10 +119,16 @@ class CreateAdminUser extends Command
             'is_admin' => true,
         ]);
 
+        $role = Role::where('name', $roleName)->first();
+        if ($role) {
+            $user->roles()->sync([$role->id]);
+        }
+
         $this->info('Dedicated admin account created successfully.');
-        $this->line('User ID: ' . $user->id);
-        $this->line('Email: ' . $user->email);
-        $this->line('Admin: ' . ($user->is_admin ? 'yes' : 'no'));
+        $this->line('User ID: '.$user->id);
+        $this->line('Email: '.$user->email);
+        $this->line('Admin: '.($user->is_admin ? 'yes' : 'no'));
+        $this->line('Role: '.$roleName);
         $this->line('No existing users were modified.');
 
         return self::SUCCESS;
