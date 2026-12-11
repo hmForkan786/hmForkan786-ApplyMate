@@ -1,0 +1,127 @@
+{
+  "_PageHeading.vue_vue_type_script_setup_true_lang-CRfo4y0C.js": {
+    "file": "assets/PageHeading.vue_vue_type_script_setup_true_lang-CRfo4y0C.js",
+    "name": "PageHeading.vue_vue_type_script_setup_true_lang",
+    "imports": [
+      "resources/js/app.js"
+    ]
+  },
+  "_application-D3i5NOs9.js": {
+    "file": "assets/application-D3i5NOs9.js",
+    "name": "application",
+    "imports": [
+      "resources/js/app.js"
+    ]
+  },
+  "resources/css/app.css": {
+    "file": "assets/app-bWk1Mams.css",
+    "src": "resources/css/app.css",
+    "isEntry": true
+  },
+  "resources/js/app.js": {
+    "file": "assets/app-BMCPyrGH.js",
+    "name": "app",
+    "src": "resources/js/app.js",
+    "isEntry": true,
+    "dynamicImports": [
+      "resources/js/pages/Dashboard.vue",
+      "resources/js/pages/Jobs.vue",
+      "resources/js/pages/Recommended.vue",
+      "resources/js/pages/Applications.vue",
+      "resources/js/pages/Profile.vue",
+      "resources/js/pages/Settings.vue",
+      "resources/js/layouts/AuthLayout.vue",
+      "resources/js/pages/auth/Login.vue",
+      "resources/js/pages/auth/Register.vue"
+    ]
+  },
+  "resources/js/layouts/AuthLayout.vue": {
+    "file": "assets/AuthLayout-D1f9fcmF.js",
+    "name": "AuthLayout",
+    "src": "resources/js/layouts/AuthLayout.vue",
+    "isDynamicEntry": true,
+    "imports": [
+      "resources/js/app.js"
+    ]
+  },
+  "resources/js/pages/Applications.vue": {
+    "file": "assets/Applications-DMqaZyQ7.js",
+    "name": "Applications",
+    "src": "resources/js/pages/Applications.vue",
+    "isDynamicEntry": true,
+    "imports": [
+      "resources/js/app.js",
+      "_PageHeading.vue_vue_type_script_setup_true_lang-CRfo4y0C.js",
+      "_application-D3i5NOs9.js"
+    ]
+  },
+  "resources/js/pages/Dashboard.vue": {
+    "file": "assets/Dashboard-0D-l0abj.js",
+    "name": "Dashboard",
+    "src": "resources/js/pages/Dashboard.vue",
+    "isDynamicEntry": true,
+    "imports": [
+      "resources/js/app.js"
+    ]
+  },
+  "resources/js/pages/Jobs.vue": {
+    "file": "assets/Jobs-DDNyFg7f.js",
+    "name": "Jobs",
+    "src": "resources/js/pages/Jobs.vue",
+    "isDynamicEntry": true,
+    "imports": [
+      "resources/js/app.js",
+      "_PageHeading.vue_vue_type_script_setup_true_lang-CRfo4y0C.js",
+      "_application-D3i5NOs9.js"
+    ]
+  },
+  "resources/js/pages/Profile.vue": {
+    "file": "assets/Profile-Dt85lcY1.js",
+    "name": "Profile",
+    "src": "resources/js/pages/Profile.vue",
+    "isDynamicEntry": true,
+    "imports": [
+      "resources/js/app.js",
+      "_PageHeading.vue_vue_type_script_setup_true_lang-CRfo4y0C.js"
+    ]
+  },
+  "resources/js/pages/Recommended.vue": {
+    "file": "assets/Recommended-Bohe62-Y.js",
+    "name": "Recommended",
+    "src": "resources/js/pages/Recommended.vue",
+    "isDynamicEntry": true,
+    "imports": [
+      "resources/js/app.js",
+      "_PageHeading.vue_vue_type_script_setup_true_lang-CRfo4y0C.js",
+      "_application-D3i5NOs9.js"
+    ]
+  },
+  "resources/js/pages/Settings.vue": {
+    "file": "assets/Settings-C-yV-Uk2.js",
+    "name": "Settings",
+    "src": "resources/js/pages/Settings.vue",
+    "isDynamicEntry": true,
+    "imports": [
+      "_PageHeading.vue_vue_type_script_setup_true_lang-CRfo4y0C.js",
+      "resources/js/app.js"
+    ]
+  },
+  "resources/js/pages/auth/Login.vue": {
+    "file": "assets/Login-BVi-f2YR.js",
+    "name": "Login",
+    "src": "resources/js/pages/auth/Login.vue",
+    "isDynamicEntry": true,
+    "imports": [
+      "resources/js/app.js"
+    ]
+  },
+  "resources/js/pages/auth/Register.vue": {
+    "file": "assets/Register-C5Sq2ebe.js",
+    "name": "Register",
+    "src": "resources/js/pages/auth/Register.vue",
+    "isDynamicEntry": true,
+    "imports": [
+      "resources/js/app.js"
+    ]
+  }
+}
