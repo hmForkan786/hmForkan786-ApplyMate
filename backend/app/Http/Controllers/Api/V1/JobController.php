@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\Application;
 use App\Models\JobListing;
+use App\Http\Resources\JobResource;
 use App\Models\JobSearchPreference;
 use App\Models\JobSource;
 use App\Services\JobMatchingService;
@@ -32,13 +33,21 @@ class JobController extends Controller
         $validated = $this->validateDiscovery($request, false);
 
         $query = JobListing::with('source');
-        if ($request->boolean('use_preferences')) {
+        $usePreferences = $request->boolean('use_preferences');
+        if ($usePreferences) {
             $this->criteriaService->applyPreferenceFilters($request->user(), $query);
+            $preference = \App\Models\JobSearchPreference::where('user_id', $request->user()->id)->first();
+            if ($preference && $preference->min_match_score) {
+                $validated['min_match_score'] = max(
+                    (int) ($validated['min_match_score'] ?? 0),
+                    (int) $preference->min_match_score
+                );
+            }
         }
         $this->criteriaService->applyFilters($query, $validated, false);
 
         $sort = $validated['sort'] ?? 'relevance';
-        $needsScores = $sort === 'match_score' || array_key_exists('min_match_score', $validated);
+        $needsScores = $sort === 'match_score' || array_key_exists('min_match_score', $validated) || $usePreferences && isset($validated['min_match_score']);
 
         if ($needsScores) {
             $user = $request->user()->loadMissing(['profile', 'educations', 'experiences', 'resumes']);
@@ -78,7 +87,7 @@ class JobController extends Controller
         [$applyUrl, $applyUrlSafe] = $this->safeExternalApplyUrl($job->source_url);
 
         return response()->json([
-            'job' => $job,
+            'job' => new JobResource($job),
             'match' => $match,
             'apply_url' => $applyUrl,
             'apply_url_safe' => $applyUrlSafe,
@@ -145,7 +154,7 @@ class JobController extends Controller
 
         $job = JobListing::create($data);
 
-        return response()->json(['job' => $job->load('source')], 201);
+        return response()->json(['job' => new JobResource($job->load('source'))], 201);
     }
 
     public function update(Request $request, JobListing $job): JsonResponse
@@ -160,9 +169,9 @@ class JobController extends Controller
             'remote_type' => ['nullable', Rule::in(['remote', 'on_site', 'hybrid'])],
             'employment_type' => ['nullable', 'string', 'max:80'],
             'salary_min' => ['nullable', 'integer', 'min:0'],
-            'salary_max' => ['nullable', 'integer', 'min:0'],
             'salary_currency' => ['nullable', 'string', 'max:10'],
             'salary_period' => ['nullable', 'string', 'max:40'],
+            'salary_max' => ['nullable', 'integer', 'min:0', 'gte:salary_min'],
             'description' => ['sometimes', 'required', 'string'],
             'requirements' => ['nullable', 'string'],
             'required_skills' => ['nullable', 'array'],
@@ -189,7 +198,7 @@ class JobController extends Controller
 
         $job->update($data);
 
-        return response()->json(['job' => $job->fresh()->load('source')]);
+        return response()->json(['job' => new JobResource($job->fresh()->load('source'))]);
     }
 
     public function recommended(Request $request): JsonResponse
@@ -250,7 +259,11 @@ class JobController extends Controller
             ->with('jobListing.source')
             ->latest()
             ->get()
-            ->pluck('jobListing');
+            ->pluck('jobListing')
+            // Soft-deleted listings resolve to null and must never leak
+            // into the saved-jobs response.
+            ->filter()
+            ->values();
 
         return response()->json(['jobs' => $jobs]);
     }

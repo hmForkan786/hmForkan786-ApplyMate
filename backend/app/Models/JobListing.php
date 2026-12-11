@@ -6,10 +6,11 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class JobListing extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected static function booted(): void
     {
@@ -68,6 +69,10 @@ class JobListing extends Model
         'required_skills',
         'preferred_skills',
         'dedup_hash',
+        'content_hash',
+        'duplicate_of_id',
+        'dedup_score',
+        'duplicate_status',
         'data_quality',
         'quality_issues',
         'sponsorship_evidence',

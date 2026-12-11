@@ -51,7 +51,7 @@ class ApplicationController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'job_listing_id' => ['required', 'integer', 'exists:job_listings,id'],
+            'job_listing_id' => ['required', 'integer', Rule::exists('job_listings', 'id')->whereNull('deleted_at')],
             'resume_id' => ['nullable', 'integer', 'exists:resumes,id'],
             'status' => ['nullable', Rule::in(Application::STATUSES)],
             'applied_date' => ['nullable', 'date'],
@@ -64,12 +64,16 @@ class ApplicationController extends Controller
 
         $user = $request->user();
 
-        // Prevent duplicate application for the same user/job.
-        $existing = Application::where('user_id', $user->id)
+        // Prevent duplicate application for the same user/job. A
+        // soft-deleted application still occupies the unique
+        // (user_id, job_listing_id) key, so it is looked up withTrashed
+        // and restored below instead of violating the constraint.
+        $existing = Application::withTrashed()
+            ->where('user_id', $user->id)
             ->where('job_listing_id', $data['job_listing_id'])
             ->first();
 
-        if ($existing) {
+        if ($existing && ! $existing->trashed()) {
             return response()->json([
                 'message' => 'An application for this job already exists.',
                 'application' => $existing->load(['jobListing.source', 'resume']),
@@ -89,6 +93,26 @@ class ApplicationController extends Controller
 
         $data['user_id'] = $user->id;
         $data['status'] = $data['status'] ?? 'draft';
+
+        if ($existing) {
+            // Re-applying after deletion: restore the trashed row as a
+            // fresh application cycle instead of inserting a duplicate.
+            $previousStatus = $existing->status;
+            $existing->restore();
+            $existing->fill($data);
+            $existing->save();
+
+            ApplicationStatusHistory::create([
+                'application_id' => $existing->id,
+                'from_status' => $previousStatus,
+                'to_status' => $existing->status,
+                'notes' => 'Application recreated after deletion.',
+            ]);
+
+            return response()->json([
+                'application' => $existing->load(['jobListing.source', 'resume', 'statusHistories']),
+            ], 201);
+        }
 
         $application = Application::create($data);
 
