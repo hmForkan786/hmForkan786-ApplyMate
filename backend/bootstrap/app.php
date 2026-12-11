@@ -6,29 +6,48 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use App\Http\Middleware\TrackRuntimeActivity;
+use App\Services\Ai\Exceptions\AiModelPolicyException;
+use App\Services\Ai\Exceptions\AiParameterException;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use App\Support\RuntimeDataPaths;
 
-return Application::configure(basePath: dirname(__DIR__))
+// Packaged desktop runtime: keep all generated Laravel data outside the
+// immutable install tree. This runs before the application is created so
+// framework-supported path settings are read from clean configuration.
+$packagedPaths = RuntimeDataPaths::fromEnvironment();
+$packagedPaths->apply();
+$packagedPaths->ensureDirectories();
+
+$trustedHosts = array_values(array_filter(
+    array_map('trim', explode(',', (string) env(
+        'APP_TRUSTED_HOSTS',
+        '^127\.0\.0\.1$,^localhost$',
+    ))),
+    static fn (string $host): bool => $host !== '',
+));
+
+$app = Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
-    ->withMiddleware(function (Middleware $middleware) {
-        // Host protection: only accept loopback hosts. Ports are not part of the
-        // host, so any dynamically allocated loopback port is accepted. Subdomain
-        // matching is disabled so "127.0.0.1.evil.com" and "x.localhost" fail.
+    ->withMiddleware(function (Middleware $middleware) use ($trustedHosts) {
+        // Host protection uses the explicit APP_TRUSTED_HOSTS allowlist parsed
+        // above. Ports are not part of the host, so dynamically
+        // allocated loopback ports are still accepted by the local default.
+        // Subdomain matching stays disabled so "127.0.0.1.evil.com" and
+        // "x.localhost" fail. In production the owner must add the exact
+        // hosting hostname; wildcards remain rejected.
         //
         // Note: Laravel's TrustHosts middleware is intentionally inactive when
         // APP_ENV=local or while running the test suite. The packaged desktop
-        // runtime must use a non-local APP_ENV (e.g. production) for this to
-        // take effect.
-        $middleware->trustHosts(at: [
-            '^127\.0\.0\.1$',
-            '^localhost$',
-        ], subdomains: false);
+        // runtime and hosted deployments must use a non-local APP_ENV for this
+        // to take effect.
+        $middleware->trustHosts(at: $trustedHosts, subdomains: false);
 
         // TrustHosts only publishes the trusted list; Symfony validates the
         // Host header lazily. This global middleware forces the check so a
@@ -38,6 +57,15 @@ return Application::configure(basePath: dirname(__DIR__))
         // Enable Sanctum stateful (SPA cookie/session) requests on api routes.
         $middleware->statefulApi();
 
+        // Global named API limiter (per-user keying, env-configurable via
+        // config/rate_limits.php). Laravel's throttle middleware returns a
+        // JSON 429 with a Retry-After header for API/JSON requests.
+        $middleware->api(append: ['throttle:api']);
+
+        // Count ordinary application requests and enforce drain admission.
+        // Control routes and health probes are excluded by the middleware.
+        $middleware->append(TrackRuntimeActivity::class);
+
         // Security headers for document responses. API routes are not part of
         // the "web" group, so downloads and JSON responses are unaffected.
         $middleware->web(append: [
@@ -46,6 +74,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'admin' => \App\Http\Middleware\EnsureUserIsAdmin::class,
+            'permission' => \App\Http\Middleware\EnsurePermission::class,
         ]);
         // Override the default redirectGuestsTo callback (which calls route('login'))
         // so unauthenticated API requests throw AuthenticationException instead of
@@ -89,6 +118,30 @@ return Application::configure(basePath: dirname(__DIR__))
             return null;
         });
 
+        // Model-safety and parameter failures are client-visible fail-closed
+        // decisions, not server errors. Reasons are fixed identifiers only.
+        $exceptions->render(function (AiModelPolicyException $e, Request $request) {
+            if (! $request->is('api/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return response()->json([
+                'message' => $e->getMessage(),
+                'decision' => $e->decision,
+            ], 422);
+        });
+
+        $exceptions->render(function (AiParameterException $e, Request $request) {
+            if (! $request->is('api/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            return response()->json([
+                'message' => $e->getMessage(),
+                'unsupported' => $e->unsupported,
+            ], 422);
+        });
+
         $exceptions->render(function (\Throwable $e, Request $request) {
             if (! $request->is('api/*') && ! $request->expectsJson()) {
                 return null;
@@ -108,3 +161,15 @@ return Application::configure(basePath: dirname(__DIR__))
             ], 500);
         });
     })->create();
+
+// Windows drive-qualified APP_*_CACHE values are absolute only after the
+// drive prefix (for example "C:\\") is registered. This must happen before
+// any bootstrap/cache path is resolved during application boot.
+foreach (['APP_CONFIG_CACHE', 'APP_SERVICES_CACHE', 'APP_PACKAGES_CACHE', 'APP_ROUTES_CACHE', 'APP_EVENTS_CACHE'] as $cacheKey) {
+    $cacheValue = $_SERVER[$cacheKey] ?? $_ENV[$cacheKey] ?? getenv($cacheKey);
+    if (is_string($cacheValue) && preg_match('/^[A-Za-z]:\\\\/', $cacheValue) === 1) {
+        $app->addAbsoluteCachePathPrefix(substr($cacheValue, 0, 3));
+    }
+}
+
+return $app;
