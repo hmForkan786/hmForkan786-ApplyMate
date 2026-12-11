@@ -21,3 +21,12 @@ yarn-error.log
 /.nova
 /.vscode
 /.zed
+
+# Generated artifacts / local runtime data (production-readiness inventory)
+*.exe
+*.tsbuildinfo
+*.sqlite
+/storage/
+/bootstrap/cache/
+/project-management/builds/
+/project-management/poc/
