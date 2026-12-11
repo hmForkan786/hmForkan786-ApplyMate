@@ -1,8 +1,8 @@
 import api from './api';
+import { API_ROOT } from '@/config/api';
 import type {
     Education,
     Experience,
-    ProfileData,
     ProfileResponse,
     Resume,
 } from '@/types/profile';
@@ -79,8 +79,6 @@ export async function uploadResume(file: File): Promise<Resume> {
 export async function deleteResume(id: number): Promise<void> {
     await api.delete(`/profile/resumes/${id}`);
 }
-const API_ROOT = (import.meta.env.VITE_API_URL as string | undefined) ?? '';
-
 export function resumeDownloadUrl(id: number): string {
     return `${API_ROOT}/api/v1/profile/resumes/${id}/download`;
 }

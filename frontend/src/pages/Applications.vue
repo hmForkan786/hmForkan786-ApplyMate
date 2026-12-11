@@ -12,7 +12,6 @@ import {
     regeneratePreparation,
     fetchInterviewPrep,
     generateInterviewPrep,
-    saveInterviewPrep,
     fetchFollowUp,
     generateFollowUp,
     saveFollowUp,
@@ -40,6 +39,9 @@ const updating = ref<number | null>(null);
 // Lifecycle edit state
 const editingLifecycle = ref<number | null>(null);
 const lifecycleForm = ref({ follow_up_date: '', reminder_at: '', interview_notes: '' });
+
+const editingMaterials = ref<number | null>(null);
+const materialForm = ref({ cover_letter: '', notes: '', resume_id: null as number | null, interview_date: '' });
 
 // Preparation (application materials) state
 const preparations = ref<Record<number, any>>({});
@@ -162,6 +164,32 @@ async function saveLifecycle(app: Application): Promise<void> {
         editingLifecycle.value = null;
     } catch {
         error.value = 'Failed to save lifecycle.';
+    }
+}
+
+async function startEditMaterials(app: Application): Promise<void> {
+    editingMaterials.value = app.id;
+    materialForm.value = {
+        cover_letter: app.cover_letter ?? '',
+        notes: app.notes ?? '',
+        resume_id: app.resume_id ?? null,
+        interview_date: app.interview_date ? new Date(app.interview_date).toISOString().slice(0, 16) : '',
+    };
+}
+
+async function saveMaterials(app: Application): Promise<void> {
+    try {
+        const updated = await updateApplication(app.id, {
+            cover_letter: materialForm.value.cover_letter || null,
+            notes: materialForm.value.notes || null,
+            resume_id: materialForm.value.resume_id,
+            interview_date: materialForm.value.interview_date || null,
+        } as any);
+        const idx = applications.value.findIndex((a) => a.id === app.id);
+        if (idx !== -1) applications.value[idx] = updated;
+        editingMaterials.value = null;
+    } catch {
+        error.value = 'Failed to save application materials.';
     }
 }
 
@@ -491,6 +519,36 @@ async function saveFollowUpDraft(app: Application): Promise<void> {
     }
 }
 
+async function loadMaterials(app: Application): Promise<void> {
+    try {
+        const prep = await fetchPreparation(app.id);
+        if (prep) preparations.value = { ...preparations.value, [app.id]: prep };
+    } catch {
+        // No saved preparation yet.
+    }
+    try {
+        const prep = await fetchInterviewPrep(app.id);
+        if (prep) interviewPreps.value = { ...interviewPreps.value, [app.id]: prep };
+    } catch {
+        // No saved interview preparation yet.
+    }
+    try {
+        const draft = await fetchFollowUp(app.id);
+        if (draft) followUps.value = { ...followUps.value, [app.id]: draft };
+    } catch {
+        // No saved follow-up draft yet.
+    }
+}
+
+async function toggleExpanded(app: Application): Promise<void> {
+    if (expanded.value === app.id) {
+        expanded.value = null;
+        return;
+    }
+    expanded.value = app.id;
+    await loadMaterials(app);
+}
+
 onMounted(load);
 </script>
 
@@ -615,9 +673,16 @@ onMounted(load);
                         <button
                             type="button"
                             class="text-xs text-slate-500 hover:text-slate-800"
-                            @click="expanded = expanded === app.id ? null : app.id"
+                            @click="toggleExpanded(app)"
                         >
                             {{ expanded === app.id ? 'Hide' : 'Details' }}
+                        </button>
+                        <button
+                            type="button"
+                            class="text-xs text-slate-500 hover:text-slate-800"
+                            @click="startEditMaterials(app)"
+                        >
+                            Materials
                         </button>
                         <button
                             type="button"
@@ -654,6 +719,32 @@ onMounted(load);
                         </button>
                         <button type="button" class="rounded-lg bg-emerald-500 px-3 py-1.5 text-sm font-semibold text-slate-900 hover:bg-emerald-400" @click="saveLifecycle(app)">
                             Save
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Materials editor -->
+                <div v-if="editingMaterials === app.id" class="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                    <div class="grid grid-cols-1 gap-3">
+                        <div>
+                            <label class="block text-xs font-medium text-slate-700">Cover letter</label>
+                            <textarea v-model="materialForm.cover_letter" rows="4" class="mt-1 block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-emerald-500 focus:ring-emerald-500"></textarea>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-700">Notes</label>
+                            <textarea v-model="materialForm.notes" rows="2" class="mt-1 block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-emerald-500 focus:ring-emerald-500"></textarea>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-700">Interview date</label>
+                            <input v-model="materialForm.interview_date" type="datetime-local" class="mt-1 block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-emerald-500 focus:ring-emerald-500" />
+                        </div>
+                    </div>
+                    <div class="mt-3 flex justify-end gap-2">
+                        <button type="button" class="rounded-lg px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-100" @click="editingMaterials = null">
+                            Cancel
+                        </button>
+                        <button type="button" class="rounded-lg bg-emerald-500 px-3 py-1.5 text-sm font-semibold text-slate-900 hover:bg-emerald-400" @click="saveMaterials(app)">
+                            Save materials
                         </button>
                     </div>
                 </div>
@@ -760,6 +851,9 @@ onMounted(load);
                     <!-- Preparation panel -->
                     <div v-if="preparations[app.id]" class="rounded-lg border border-indigo-100 bg-indigo-50 p-3">
                         <p class="text-xs font-medium text-indigo-700">AI preparation (draft)</p>
+                        <p v-if="preparations[app.id].content?.is_mock_draft" class="mt-1 text-xs font-medium text-amber-700">
+                            Mock-generated draft — no external AI used. Review and replace with your own details.
+                        </p>
                         <p v-if="preparations[app.id].content?.summary" class="mt-1 text-sm text-slate-700">
                             {{ preparations[app.id].content.summary }}
                         </p>
