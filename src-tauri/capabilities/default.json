@@ -1,0 +1,32 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "ApplyMate desktop runtime dashboard. Grants no plugin, filesystem, shell, process, credential or dialog permissions. Only the seven compiled-in Runtime Manager commands plus the size-capped client log command are exposed to the main window, and only when it is served from the managed loopback Laravel origin on the approved ports 8080-8090.",
+  "local": true,
+  "windows": ["main"],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:8080",
+      "http://127.0.0.1:8081",
+      "http://127.0.0.1:8082",
+      "http://127.0.0.1:8083",
+      "http://127.0.0.1:8084",
+      "http://127.0.0.1:8085",
+      "http://127.0.0.1:8086",
+      "http://127.0.0.1:8087",
+      "http://127.0.0.1:8088",
+      "http://127.0.0.1:8089",
+      "http://127.0.0.1:8090"
+    ]
+  },
+  "permissions": [
+    "allow-runtime-status",
+    "allow-runtime-preflight",
+    "allow-runtime-health",
+    "allow-runtime-logs",
+    "allow-runtime-start",
+    "allow-runtime-stop",
+    "allow-runtime-first-run-complete",
+    "allow-log-client-event"
+  ]
+}
