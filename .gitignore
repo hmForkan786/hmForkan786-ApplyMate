@@ -30,3 +30,5 @@ yarn-error.log
 /bootstrap/cache/
 /project-management/builds/
 /project-management/poc/
+__pycache__/
+*.pyc
