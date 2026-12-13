@@ -17,12 +17,26 @@ class Profile extends Model
         'country',
         'summary',
         'skills',
+        'headline',
+        'preferred_locations',
+        'linkedin_url',
+        'portfolio_url',
+        'website_url',
+        'work_authorization',
+        'relocation_willing',
+        'dealbreakers',
+        'ai_consent',
     ];
 
     protected function casts(): array
     {
         return [
             'skills' => 'array',
+            'preferred_locations' => 'array',
+            'work_authorization' => 'array',
+            'dealbreakers' => 'array',
+            'ai_consent' => 'array',
+            'relocation_willing' => 'boolean',
         ];
     }
 

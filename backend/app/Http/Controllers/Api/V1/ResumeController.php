@@ -39,13 +39,25 @@ class ResumeController extends Controller
             ], 422);
         }
 
-        $mime = $file->getMimeType();
-        if (! in_array($mime, self::ALLOWED_MIMES, true)) {
+        $detectedMime = $file->getMimeType();
+        $clientMime = $file->getClientMimeType();
+        $detectedAllowed = in_array($detectedMime, self::ALLOWED_MIMES, true);
+        $clientAllowed = in_array($clientMime, self::ALLOWED_MIMES, true);
+
+        // PHP's fileinfo commonly reports a valid DOCX as application/zip.
+        // Trust the declared MIME only when the OOXML package structure is real.
+        if ($extension === 'docx' && $detectedMime === 'application/zip') {
+            $clientAllowed = $clientAllowed && $this->isOoxmlDocument($file->getRealPath());
+        }
+
+        if (! $detectedAllowed && ! $clientAllowed) {
             return response()->json([
                 'message' => 'Only PDF and DOCX files are allowed.',
                 'errors' => ['file' => ['Unsupported file type.']],
             ], 422);
         }
+
+        $mime = $detectedAllowed ? $detectedMime : $clientMime;
 
         $user = $request->user();
         $storedPath = $file->storeAs(
@@ -85,6 +97,23 @@ class ResumeController extends Controller
         $resume->delete();
 
         return response()->json(['message' => 'Resume deleted.']);
+    }
+
+    private function isOoxmlDocument(string $path): bool
+    {
+        if (! class_exists(\ZipArchive::class)) {
+            return false;
+        }
+
+        $zip = new \ZipArchive();
+        if ($zip->open($path) !== true) {
+            return false;
+        }
+
+        $found = $zip->locateName('word/document.xml') !== false;
+        $zip->close();
+
+        return $found;
     }
 
     protected function authorizeOwnership(Request $request, int $ownerId): void

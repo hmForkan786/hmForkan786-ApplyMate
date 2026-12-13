@@ -1,7 +1,15 @@
 <?php
 
 return [
-    'default_provider' => env('AI_DEFAULT_PROVIDER', 'mock'),
+    // OpenRouter is the primary/default provider. The mock adapter remains
+    // available only when selected explicitly (e.g. in automated tests).
+    'default_provider' => env('AI_DEFAULT_PROVIDER', 'openrouter'),
+
+    // Used only when an eligible failure occurs on the primary provider.
+    'default_fallback_provider' => env('AI_FALLBACK_PROVIDER', 'ollama'),
+
+    'timeout' => (int) env('AI_TIMEOUT', 60),
+    'connect_timeout' => (int) env('AI_CONNECT_TIMEOUT', 10),
 
     'providers' => [
         'mock' => [

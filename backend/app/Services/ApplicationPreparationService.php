@@ -34,7 +34,10 @@ class ApplicationPreparationService
                     . '{"summary":string,"skills_to_highlight":string[],"experience_bullets":string[],'
                     . '"cover_letter":string,"screening_answers":[{"question":string,"answer":string}],'
                     . '"notes":string,"missing_info":string[]}. '
-                    . 'Never invent facts not present in the provided context. Mark content as AI draft.'),
+                    . 'Use only candidate facts supplied in the context. Never invent work experience, education, '
+                    . 'skills or certifications. Clearly separate verified facts from AI suggestions in notes. '
+                    . 'The cover_letter is a reviewable draft only; list anything unverified in missing_info. '
+                    . 'Mark content as AI draft.'),
                 new AiMessage('user', $prompt),
             ],
             temperature: 0.3,
@@ -45,6 +48,21 @@ class ApplicationPreparationService
         $response = $this->ai->chat($request, $user->id, 'application_preparation');
 
         $content = $this->parseJson($response->content);
+        // Provenance is part of the draft: the UI and the user must be able to
+        // tell a credential-free mock draft from a real provider result.
+        $content['generated_by_provider'] = $response->provider;
+        $content['generated_by_model'] = $response->model;
+        $content['is_mock_draft'] = $response->provider === 'mock';
+
+        // Preparation regeneration must not discard separately saved checklist
+        // progress, which is stored under the same preparation record.
+        $existing = ApplicationPreparation::where('application_id', $application->id)->first();
+        $preservedChecklist = is_array($existing?->content['readiness_checklist'] ?? null)
+            ? $existing->content['readiness_checklist']
+            : null;
+        if (is_array($preservedChecklist)) {
+            $content['readiness_checklist'] = $preservedChecklist;
+        }
 
         return ApplicationPreparation::updateOrCreate(
             ['application_id' => $application->id],

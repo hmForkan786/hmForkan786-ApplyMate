@@ -28,6 +28,13 @@ Schedule::call(function () {
     }
 })->everyMinute()->name('job-sources:scheduled')->withoutOverlapping();
 
+// Scheduled user-data backups are opt-in. The scheduler never starts a daemon.
+Schedule::command('applymate:backup:run')
+    ->daily()
+    ->name('backups:daily')
+    ->when(fn () => (bool) config('backup.schedule.enabled', false))
+    ->withoutOverlapping();
+
 // Generate in-app reminders daily.
 Schedule::call(function () {
     app(\App\Services\NotificationService::class)->generateAll();

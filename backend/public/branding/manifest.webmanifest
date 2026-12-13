@@ -1,0 +1,14 @@
+{
+    "name": "ApplyMate — AI Personal Job Assistant",
+    "short_name": "ApplyMate",
+    "description": "Discover jobs, track applications and manage your candidate profile.",
+    "start_url": "/",
+    "display": "standalone",
+    "background_color": "#07164F",
+    "theme_color": "#123DB5",
+    "icons": [
+        { "src": "/branding/applymate-android-icon-192.png", "sizes": "192x192", "type": "image/png" },
+        { "src": "/branding/applymate-android-icon-512.png", "sizes": "512x512", "type": "image/png" },
+        { "src": "/branding/applymate-icon-256.png", "sizes": "256x256", "type": "image/png" }
+    ]
+}

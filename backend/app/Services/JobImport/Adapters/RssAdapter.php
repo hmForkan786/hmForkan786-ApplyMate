@@ -18,11 +18,11 @@ class RssAdapter implements JobSourceAdapter
     {
         $config = $source->config ?? [];
         $url = $config['feed_url'] ?? $source->base_url;
-        if (! $url || ! UrlSafety::isSafe($url)) {
+        if (! $url || ! UrlSafety::isSafe($url) || ! UrlSafety::isSafeRedirectChain($url)) {
             throw new \RuntimeException('Unsafe or missing feed URL.');
         }
 
-        $response = Http::timeout(15)->get($url);
+        $response = Http::timeout(15)->withoutRedirecting()->get($url);
         if (! $response->successful()) {
             throw new \RuntimeException('Feed request failed: ' . $response->status());
         }

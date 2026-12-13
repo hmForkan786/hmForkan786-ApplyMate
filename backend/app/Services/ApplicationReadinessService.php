@@ -37,9 +37,6 @@ class ApplicationReadinessService
 
         $resume = $application?->resume ?? $user->resumes()->latest()->first();
         $coverLetter = trim((string) ($application?->cover_letter ?? ''));
-        $hasPrep = $application
-            ? ApplicationPreparation::where('application_id', $application->id)->exists()
-            : false;
 
         // Stored progress (completed item ids) when an application context exists.
         $storedCompleted = [];
@@ -119,7 +116,7 @@ class ApplicationReadinessService
         ]);
 
         // 4. Cover letter prepared
-        $hasCoverLetter = $coverLetter !== '' || $hasPrep;
+        $hasCoverLetter = $coverLetter !== '';
         $add([
             'id' => 'cover_letter',
             'label' => 'Prepare a cover letter',

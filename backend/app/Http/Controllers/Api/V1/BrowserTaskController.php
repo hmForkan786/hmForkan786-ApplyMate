@@ -13,26 +13,30 @@ class BrowserTaskController extends Controller
 {
     public function health(Request $request): JsonResponse
     {
-        $workerUrl = rtrim(config('services.browser_worker.url', env('BROWSER_WORKER_URL', 'http://127.0.0.1:8100')), '/');
-        $token = config('services.browser_worker.token', env('BROWSER_WORKER_TOKEN', 'change-me'));
+        $workerUrl = rtrim((string) config('services.browser_worker.url', ''), '/');
+        $token = (string) config('services.browser_worker.token', '');
+
+        if ($workerUrl === '' || $token === '') {
+            return response()->json(['worker' => 'offline', 'error' => 'unconfigured'], 200);
+        }
 
         try {
             $response = \Illuminate\Support\Facades\Http::timeout(5)
                 ->withHeaders(['X-Worker-Token' => $token])
-                ->get("{$workerUrl}/health");
+                ->get("{$workerUrl}/health/ready");
 
             $payload = $response->json() ?? [];
+            $ready = $response->successful()
+                && ($payload['status'] ?? null) === 'ok'
+                && ($payload['readiness'] ?? null) === 'ready';
 
-            // Pass through safe worker diagnostics (version/uptime) for operational UI
-            // visibility without exposing secrets or tokens.
             return response()->json([
-                'worker' => $response->successful() ? 'online' : 'offline',
+                'worker' => $ready ? 'online' : 'offline',
                 'status' => $response->status(),
                 'version' => $payload['version'] ?? null,
                 'uptime_seconds' => $payload['uptime_seconds'] ?? null,
             ]);
         } catch (\Throwable $e) {
-            // Graceful fallback when worker is unavailable/unreachable.
             return response()->json(['worker' => 'offline', 'error' => 'unreachable'], 200);
         }
     }

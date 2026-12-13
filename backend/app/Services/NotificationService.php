@@ -33,6 +33,17 @@ class NotificationService
                 $key = 'followup_overdue_' . $app->id . '_' . $app->follow_up_date->toDateString();
                 $count += $this->create($user, 'followup_overdue', 'Overdue follow-up', 'Follow-up for ' . ($app->jobListing?->title ?? 'application') . ' is overdue (' . $app->follow_up_date->toDateString() . ').', $app->id, $key);
             }
+
+            // User-set reminders.
+            if ($app->reminder_at) {
+                if ($app->reminder_at->between(now(), now()->addDays(3))) {
+                    $key = 'reminder_upcoming_' . $app->id . '_' . $app->reminder_at->toDateString();
+                    $count += $this->create($user, 'reminder_upcoming', 'Reminder due soon', 'Reminder for ' . ($app->jobListing?->title ?? 'application') . ' on ' . $app->reminder_at->toDateString() . '.', $app->id, $key);
+                } elseif ($app->reminder_at->lt($today)) {
+                    $key = 'reminder_overdue_' . $app->id . '_' . $app->reminder_at->toDateString();
+                    $count += $this->create($user, 'reminder_overdue', 'Overdue reminder', 'Reminder for ' . ($app->jobListing?->title ?? 'application') . ' was due on ' . $app->reminder_at->toDateString() . '.', $app->id, $key);
+                }
+            }
         }
 
         return $count;

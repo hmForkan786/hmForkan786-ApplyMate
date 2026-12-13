@@ -22,12 +22,32 @@ class FollowUpController extends Controller
         }
     }
 
+    /**
+     * Follow-up records are drafts only. There is no send endpoint and no
+     * delivery state; expose that explicitly so a saved draft is never
+     * mistaken for a sent e-mail.
+     *
+     * @return array<string,mixed>|null
+     */
+    private function draftState(?FollowUpDraft $draft): ?array
+    {
+        if ($draft === null) {
+            return null;
+        }
+
+        return array_merge($draft->toArray(), [
+            'status' => 'saved_draft',
+            'draft_only' => true,
+            'sent_at' => null,
+        ]);
+    }
+
     public function show(Request $request, Application $application): JsonResponse
     {
         $this->authorizeApp($request, $application);
         $draft = FollowUpDraft::where('application_id', $application->id)->first();
 
-        return response()->json(['draft' => $draft]);
+        return response()->json(['draft' => $this->draftState($draft)]);
     }
 
     public function generate(Request $request, Application $application): JsonResponse
@@ -74,7 +94,7 @@ class FollowUpController extends Controller
             ]
         );
 
-        return response()->json(['draft' => $draft], 201);
+        return response()->json(['draft' => $this->draftState($draft->fresh())], 201);
     }
 
     public function update(Request $request, Application $application): JsonResponse
@@ -90,6 +110,6 @@ class FollowUpController extends Controller
 
         $draft->update($data);
 
-        return response()->json(['draft' => $draft->fresh()]);
+        return response()->json(['draft' => $this->draftState($draft->fresh())]);
     }
 }

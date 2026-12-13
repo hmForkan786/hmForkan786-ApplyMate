@@ -5,10 +5,14 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\SavedSearch;
 use App\Services\JobSearchCriteriaService;
+use App\Services\SavedSearchAlertService;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 /**
  * Authenticated, user-owned Saved Search CRUD.
@@ -18,7 +22,10 @@ use Illuminate\Validation\ValidationException;
  */
 class SavedSearchController extends Controller
 {
-    public function __construct(private JobSearchCriteriaService $criteriaService) {}
+    public function __construct(
+        private JobSearchCriteriaService $criteriaService,
+        private SavedSearchAlertService $alertService,
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -53,6 +60,61 @@ class SavedSearchController extends Controller
         $search->save();
 
         return response()->json(['saved_search' => $search->fresh()], 201);
+    }
+
+    /**
+     * User-initiated alert check. This is deliberately a thin HTTP wrapper over
+     * the existing service: the returned integer is the actual number of
+     * notifications created during this run, not a count of matching jobs.
+     */
+    public function check(Request $request, SavedSearch $savedSearch): JsonResponse
+    {
+        $this->authorizeOwnership($request, $savedSearch);
+
+        if (! $savedSearch->alerts_enabled) {
+            return response()->json([
+                'message' => 'Enable alerts before checking this saved search.',
+            ], 422);
+        }
+
+        try {
+            $alertsCreated = $this->alertService->processSearch($savedSearch);
+        } catch (QueryException $e) {
+            Log::warning('Saved-search manual alert check unavailable', [
+                'saved_search_id' => $savedSearch->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'message' => 'The saved-search alert check is temporarily unavailable.',
+            ], 503);
+        } catch (Throwable $e) {
+            Log::error('Saved-search manual alert check failed', [
+                'saved_search_id' => $savedSearch->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'message' => 'The saved-search alert check could not be completed.',
+            ], 500);
+        }
+
+        $message = match (true) {
+            $alertsCreated === 0 => 'No new alerts created.',
+            $alertsCreated === 1 => '1 new in-app alert created.',
+            default => "{$alertsCreated} new in-app alerts created.",
+        };
+
+        return response()->json([
+            'message' => $message,
+            'alerts_created' => $alertsCreated,
+            'saved_search' => [
+                'id' => $savedSearch->id,
+                'name' => $savedSearch->name,
+                'alerts_enabled' => $savedSearch->alerts_enabled,
+                'last_alerted_at' => $savedSearch->fresh()?->last_alerted_at,
+            ],
+        ], 201);
     }
 
     public function show(Request $request, SavedSearch $savedSearch): JsonResponse

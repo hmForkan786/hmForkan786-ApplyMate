@@ -12,6 +12,7 @@ class NotificationController extends Controller
     public function index(Request $request): JsonResponse
     {
         $notifications = Notification::where('user_id', $request->user()->id)
+            ->with('jobListing')
             ->latest()
             ->paginate(20);
 

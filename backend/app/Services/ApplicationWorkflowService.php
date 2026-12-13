@@ -49,8 +49,19 @@ class ApplicationWorkflowService
         $prep = $application
             ? ApplicationPreparation::where('application_id', $application->id)->first()
             : null;
-        $hasPreparation = $prep !== null;
         $prepContent = is_array($prep?->content) ? $prep->content : [];
+
+        // Checklist progress is stored in the same table but is not generated
+        // application preparation. Only generated preparation material counts.
+        $hasPreparation = $prep !== null && (
+            isset($prepContent['summary'])
+            || isset($prepContent['skills_to_highlight'])
+            || isset($prepContent['experience_bullets'])
+            || trim((string) ($prepContent['cover_letter'] ?? '')) !== ''
+            || isset($prepContent['screening_answers'])
+            || isset($prepContent['notes'])
+            || isset($prepContent['missing_info'])
+        );
         $hasCoverLetterDraft = trim((string) ($application?->cover_letter ?? '')) !== ''
             || trim((string) ($prepContent['cover_letter'] ?? '')) !== '';
 
@@ -65,7 +76,13 @@ class ApplicationWorkflowService
         $hasInterviewPrep = $interviewPrepRecord !== null;
         $hasFollowUp = $followUpRecord !== null;
 
-        $hasResumeExport = $hasPreparation; // preparation enables export endpoints
+        // Export endpoints can use a generated preparation, an explicit cover
+        // letter, or an available resume/profile; a checklist-only record is not
+        // itself an exportable generated document.
+        $hasResumeExport = $hasPreparation
+            || $hasCoverLetterDraft
+            || $application?->resume !== null
+            || $user->resumes()->exists();
 
         $applicationStatus = $application?->status ?? 'not_tracked';
         $isApplied = $applicationStatus === 'applied' || $application?->applied_date !== null;

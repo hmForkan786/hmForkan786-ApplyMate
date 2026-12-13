@@ -14,11 +14,12 @@ class JobMatchingService
      *
      * @return array{score:int,matched_skills:list<string>,missing_skills:list<string>,preferred_matched:list<string>,explanation:list<string>,warnings:list<string>,sponsorship:string,eligibility:string}
      */
-    public function score(JobListing $job, User $user, ?Profile $profile): array
+    public function score(JobListing $job, User $user, ?Profile $profile, ?ResumeAnalysis $analysisOverride = null): array
     {
-        // Gather user skills from profile + latest resume analysis, normalized.
+        // Gather user skills from profile + the selected resume analysis, normalized.
         $profileSkills = $profile?->skills ?? [];
-        $latestAnalysis = ResumeAnalysis::where('user_id', $user->id)->latest()->first();
+        $latestAnalysis = $analysisOverride
+            ?? ResumeAnalysis::where('user_id', $user->id)->latest()->first();
         $analysisSkills = $latestAnalysis?->extracted['skills'] ?? [];
 
         $userSkillsOriginal = array_values(array_unique(array_filter(array_merge($profileSkills, $analysisSkills))));
@@ -261,6 +262,85 @@ class JobMatchingService
             'eligibility_summary' => $eligibilitySummary,
             'match_quality_reasons' => $matchQualityReasons,
             'eligibility_concerns' => $eligibilityConcerns,
+        ];
+    }
+
+    /**
+     * Transparent, deterministic profile-based assessment with a score
+     * breakdown and recommendation. Does not call an AI provider.
+     *
+     * @param array<string, mixed> $analysis Optional structured job analysis
+     * @return array<string, mixed>
+     */
+    public function scoreWithBreakdown(JobListing $job, User $user, ?Profile $profile = null, array $analysis = []): array
+    {
+        $base = $this->score($job, $user, $profile);
+        $profile ??= $user->profile;
+        $prefs = $user->jobSearchPreference;
+        $authorization = is_array($profile?->work_authorization) ? $profile->work_authorization : [];
+        $preferredLocations = is_array($profile?->preferred_locations) ? $profile->preferred_locations : [];
+
+        $locationDelta = 0;
+        $locationNotes = [];
+        $remoteTypes = is_array($prefs?->remote_types) ? $prefs->remote_types : [];
+        if ($job->remote_type === 'remote' && in_array('remote', $remoteTypes, true)) {
+            $locationDelta += 5;
+            $locationNotes[] = 'Remote work matches preference.';
+        } elseif (! empty($preferredLocations)) {
+            $haystack = mb_strtolower((string) $job->location . ' ' . (string) $job->country);
+            $matched = false;
+            foreach ($preferredLocations as $place) {
+                if ($haystack !== '' && str_contains($haystack, mb_strtolower((string) $place))) {
+                    $matched = true;
+                    break;
+                }
+            }
+            $locationDelta += $matched ? 5 : -10;
+            $locationNotes[] = $matched ? 'Location matches preference.' : 'Location is outside preferred locations.';
+        }
+
+        $visaDelta = 0;
+        $visaNotes = [];
+        $needsSponsorship = (bool) ($authorization['needs_sponsorship'] ?? false);
+        if ($needsSponsorship && $job->sponsorship_status === 'unavailable') {
+            $visaDelta -= 15;
+            $visaNotes[] = 'Role does not offer visa sponsorship.';
+        }
+
+        $salaryDelta = 0;
+        if ($prefs !== null && $prefs->min_salary !== null && $job->salary_max !== null && $job->salary_max < $prefs->min_salary) {
+            $salaryDelta -= 10;
+        }
+
+        $score = max(0, min(100, (int) $base['score'] + $locationDelta + $visaDelta + $salaryDelta));
+        $recommendation = $score >= 75 ? 'Strong Match' : ($score >= 45 ? 'Partial Match' : 'Ineligible / Low Match');
+
+        $gaps = [];
+        if ($locationDelta < 0) {
+            $gaps[] = 'Location outside preferred locations';
+        }
+        if ($visaDelta < 0) {
+            $gaps[] = 'Visa sponsorship unavailable';
+        }
+        if ($salaryDelta < 0) {
+            $gaps[] = 'Compensation below minimum preference';
+        }
+        $missing = array_values(array_unique(array_merge((array) ($base['missing_skills'] ?? []), $gaps)));
+
+        return [
+            'score' => $score,
+            'recommendation' => $recommendation,
+            'breakdown' => [
+                'skills' => (int) $base['score'],
+                'location' => $locationDelta,
+                'visa' => $visaDelta,
+                'salary' => $salaryDelta,
+                'notes' => array_merge($locationNotes, $visaNotes),
+            ],
+            'matched' => (array) ($base['matched_skills'] ?? []),
+            'missing' => $missing,
+            'eligibility' => $base['eligibility'] ?? 'unknown',
+            'warnings' => (array) ($base['warnings'] ?? []),
         ];
     }
 

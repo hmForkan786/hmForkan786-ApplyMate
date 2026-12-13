@@ -110,10 +110,57 @@ class JobSearchCriteriaService
         if (! empty($pref->employment_types)) {
             $query->whereIn('employment_type', $pref->employment_types);
         }
-        if ($pref->min_salary) {
+
+        // Titles and keywords are matched against the searchable job text. A
+        // preference with no matching field is ignored, preserving normal search.
+        if (! empty($pref->titles)) {
             $query->where(function ($q) use ($pref) {
-                $q->whereNull('salary_max')->orWhere('salary_max', '>=', $pref->min_salary);
+                foreach ($pref->titles as $title) {
+                    $like = '%'.$this->normalizeFreeText((string) $title).'%';
+                    $q->orWhereRaw('LOWER(title) like ?', [$like]);
+                }
             });
+        }
+        if (! empty($pref->keywords)) {
+            $query->where(function ($q) use ($pref) {
+                foreach ($pref->keywords as $keyword) {
+                    $like = '%'.$this->normalizeFreeText((string) $keyword).'%';
+                    $q->orWhereRaw('LOWER(title) like ?', [$like])
+                        ->orWhereRaw('LOWER(company_name) like ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(description, "")) like ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(requirements, "")) like ?', [$like]);
+                }
+            });
+        }
+        if (! empty($pref->industries)) {
+            $query->where(function ($q) use ($pref) {
+                foreach ($pref->industries as $industry) {
+                    $like = '%'.$this->normalizeFreeText((string) $industry).'%';
+                    $q->orWhereRaw('LOWER(title) like ?', [$like])
+                        ->orWhereRaw('LOWER(company_name) like ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(description, "")) like ?', [$like])
+                        ->orWhereRaw('LOWER(COALESCE(requirements, "")) like ?', [$like]);
+                }
+            });
+        }
+        if (is_string($pref->experience_level) && trim($pref->experience_level) !== '') {
+            $term = $this->normalizeFreeText($pref->experience_level);
+            $query->where(function ($q) use ($term) {
+                $q->whereRaw('LOWER(COALESCE(title, "")) like ?', ['%'.$term.'%'])
+                    ->orWhereRaw('LOWER(COALESCE(description, "")) like ?', ['%'.$term.'%'])
+                    ->orWhereRaw('LOWER(COALESCE(requirements, "")) like ?', ['%'.$term.'%'])
+                    ->orWhereRaw('LOWER(COALESCE(employment_type, "")) like ?', ['%'.$term.'%']);
+            });
+        }
+
+        // Salary preference is strict: an unknown salary or a different currency
+        // cannot satisfy it.
+        if ($pref->min_salary) {
+            $query->whereNotNull('salary_max')
+                ->where('salary_max', '>=', $pref->min_salary);
+            if (is_string($pref->salary_currency) && trim($pref->salary_currency) !== '') {
+                $query->where('salary_currency', strtoupper(trim($pref->salary_currency)));
+            }
         }
         if ($pref->sponsorship_preference === 'supported') {
             $query->where('sponsorship_status', 'supported');

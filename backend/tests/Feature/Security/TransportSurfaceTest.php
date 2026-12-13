@@ -42,7 +42,7 @@ class TransportSurfaceTest extends SecurityTestCase
         $this->assertStringContainsString("frame-ancestors 'none'", $csp);
 
         $response->assertHeader('X-Content-Type-Options', 'nosniff');
-        $response->assertHeader('Referrer-Policy', 'no-referrer');
+        $response->assertHeader('Referrer-Policy', 'same-origin');
         $response->assertHeader('X-Frame-Options', 'DENY');
         $response->assertHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
 
@@ -147,7 +147,7 @@ class TransportSurfaceTest extends SecurityTestCase
         $this->assertStringContainsString("default-src 'self'", $csp, $label);
         $this->assertStringContainsString("frame-ancestors 'none'", $csp, $label);
         $response->assertHeader('X-Content-Type-Options', 'nosniff');
-        $response->assertHeader('Referrer-Policy', 'no-referrer');
+        $response->assertHeader('Referrer-Policy', 'same-origin');
         $response->assertHeader('X-Frame-Options', 'DENY');
         $response->assertHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
     }

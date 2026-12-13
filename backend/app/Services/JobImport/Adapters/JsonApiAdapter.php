@@ -18,11 +18,11 @@ class JsonApiAdapter implements JobSourceAdapter
     {
         $config = $source->config ?? [];
         $url = $config['endpoint'] ?? $source->base_url;
-        if (! $url || ! UrlSafety::isSafe($url)) {
+        if (! $url || ! UrlSafety::isSafe($url) || ! UrlSafety::isSafeRedirectChain($url)) {
             throw new \RuntimeException('Unsafe or missing endpoint URL.');
         }
 
-        $response = Http::timeout(15)->get($url);
+        $response = Http::timeout(15)->withoutRedirecting()->get($url);
         if (! $response->successful()) {
             throw new \RuntimeException('API request failed: ' . $response->status());
         }
@@ -42,6 +42,8 @@ class JsonApiAdapter implements JobSourceAdapter
                 'employment_type' => $item['employment_type'] ?? null,
                 'description' => $item['description'] ?? '',
                 'requirements' => $item['requirements'] ?? null,
+                'required_skills' => $item['required_skills'] ?? null,
+                'preferred_skills' => $item['preferred_skills'] ?? null,
                 'source_url' => $item['url'] ?? $item['source_url'] ?? null,
                 'external_id' => $item['id'] ?? $item['external_id'] ?? null,
                 'company_website' => $item['company_website'] ?? null,

@@ -19,6 +19,10 @@ class Experience extends Model
         'end_date',
         'is_current',
         'description',
+        'employment_type',
+        'work_mode',
+        'achievements',
+        'technologies',
     ];
 
     protected function casts(): array
@@ -27,6 +31,8 @@ class Experience extends Model
             'start_date' => 'date',
             'end_date' => 'date',
             'is_current' => 'boolean',
+            'achievements' => 'array',
+            'technologies' => 'array',
         ];
     }
 

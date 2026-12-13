@@ -17,7 +17,10 @@ class AiProviderFactory
             'openai' => new OpenAiProvider(),
             'openrouter' => new OpenRouterProvider(),
             'ollama' => new OllamaProvider(),
-            default => new MockProvider(),
+            'mock' => new MockProvider(),
+            // An unknown provider must never silently become a mock in a
+            // deployed application.
+            default => throw new \InvalidArgumentException("Unsupported AI provider: {$provider}"),
         };
 
         $instance->configure($config);

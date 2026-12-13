@@ -17,6 +17,15 @@ class ApplicationExecutionAssistantTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config([
+            'services.browser_worker.url' => 'http://127.0.0.1:8100',
+            'services.browser_worker.token' => 'test-worker-token',
+        ]);
+    }
+
     private const SPA_HEADERS = [
         'Referer' => 'http://127.0.0.1:8088/',
         'Origin' => 'http://127.0.0.1:8088',

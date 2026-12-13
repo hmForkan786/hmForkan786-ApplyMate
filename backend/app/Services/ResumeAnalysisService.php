@@ -22,7 +22,7 @@ class ResumeAnalysisService
      *
      * @throws \RuntimeException on unreadable/empty documents.
      */
-    public function analyze(User $user, Resume $resume): ResumeAnalysis
+    public function analyze(User $user, Resume $resume, ?string $jobDescription = null): ResumeAnalysis
     {
         if ($resume->user_id !== $user->id) {
             abort(403, 'Forbidden.');
@@ -44,13 +44,21 @@ class ResumeAnalysisService
             . '{"summary":string,"strengths":string[],"skills":string[],"job_titles":string[],'
             . '"education":[{"institution":string,"degree":string,"field":string,"year":string}],'
             . '"experience":[{"company":string,"title":string,"start":string,"end":string,"description":string}],'
-            . '"achievements":string[],"keywords":string[],"missing_info":string[],"improvements":string[]}. '
-            . 'Do not include markdown or extra text.';
+            . '"achievements":string[],"keywords":string[],"missing_info":string[],"improvements":string[],'
+            . '"job_description_comparison":{"matched":string[],"missing":string[],"notes":string[]}}. '
+            . 'Return only facts explicitly present in the resume text. Never invent education, employment, '
+            . 'skills or certifications. Put anything missing or unclear in missing_info. '
+            . 'Separate extracted facts from suggestions; do not include markdown or extra text.';
+
+        $userMessage = "Resume text:\n" . $text;
+        if ($jobDescription !== null && trim($jobDescription) !== '') {
+            $userMessage .= "\n\nJob description for comparison:\n" . mb_substr(trim($jobDescription), 0, 8000);
+        }
 
         $request = new AiRequest(
             messages: [
                 new AiMessage('system', $system),
-                new AiMessage('user', "Resume text:\n" . $text),
+                new AiMessage('user', $userMessage),
             ],
             temperature: 0.2,
             maxTokens: 2048,
@@ -71,6 +79,10 @@ class ResumeAnalysisService
             'user_id' => $user->id,
             'resume_id' => $resume->id,
             'status' => 'completed',
+            'generated_by_provider' => $response->provider,
+            'generated_by_model' => $response->model,
+            'is_mock' => $response->provider === 'mock'
+                || str_contains(strtolower((string) $response->model), 'mock'),
             'extracted' => $extracted,
             'profile_gaps' => $gaps,
             'suggestions' => $suggestions,
@@ -94,6 +106,8 @@ class ResumeAnalysisService
 
         // Normalize keys with defaults
         return [
+            'analysis_mode' => (string) ($data['analysis_mode'] ?? 'unknown'),
+            'provider_note' => (string) ($data['provider_note'] ?? ''),
             'summary' => (string) ($data['summary'] ?? ''),
             'strengths' => array_values($data['strengths'] ?? []),
             'skills' => array_values($data['skills'] ?? []),
@@ -104,6 +118,13 @@ class ResumeAnalysisService
             'keywords' => array_values($data['keywords'] ?? []),
             'missing_info' => array_values($data['missing_info'] ?? []),
             'improvements' => array_values($data['improvements'] ?? []),
+            'job_description_comparison' => is_array($data['job_description_comparison'] ?? null)
+                ? [
+                    'matched' => array_values($data['job_description_comparison']['matched'] ?? []),
+                    'missing' => array_values($data['job_description_comparison']['missing'] ?? []),
+                    'notes' => array_values($data['job_description_comparison']['notes'] ?? []),
+                ]
+                : ['matched' => [], 'missing' => [], 'notes' => []],
         ];
     }
 

@@ -56,7 +56,13 @@ class SecurityHeaders
 
         $response->headers->set('Content-Security-Policy', self::CSP);
         $response->headers->set('X-Content-Type-Options', 'nosniff');
-        $response->headers->set('Referrer-Policy', 'no-referrer');
+        // Sanctum's stateful guard identifies the first-party SPA from the
+        // Referer (GET) or Origin (POST) header. "no-referrer" suppresses the
+        // Referer on same-origin GET XHRs, so session-authenticated reads such
+        // as /api/v1/auth/me and /api/v1/dashboard are rejected with 401.
+        // "same-origin" keeps cross-origin referrers suppressed while allowing
+        // the local SPA to authenticate with its session cookie.
+        $response->headers->set('Referrer-Policy', 'same-origin');
         $response->headers->set('X-Frame-Options', 'DENY');
         $response->headers->set('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
 

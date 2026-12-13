@@ -73,8 +73,18 @@ class RunBrowserTask implements ShouldQueue, ShouldBeUnique
         $task = BrowserTask::find($this->taskId);
         $task->increment('retry_count');
 
-        $workerUrl = rtrim(config('services.browser_worker.url', env('BROWSER_WORKER_URL', 'http://127.0.0.1:8100')), '/');
-        $token = config('services.browser_worker.token', env('BROWSER_WORKER_TOKEN', 'change-me'));
+        $workerUrl = rtrim((string) config('services.browser_worker.url', ''), '/');
+        $token = (string) config('services.browser_worker.token', '');
+
+        if ($workerUrl === '' || $token === '') {
+            $task->update([
+                'status' => 'failed',
+                'error' => 'Worker is not configured.',
+                'error_category' => 'unconfigured',
+                'finished_at' => now(),
+            ]);
+            return;
+        }
 
         $start = microtime(true);
         $category = null;

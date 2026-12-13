@@ -93,7 +93,8 @@ class SavedSearchAlertService
                 'job_alert',
                 'New job matches: '.$search->name,
                 sprintf('%s at %s matches your saved search.', $job->title, $job->company_name),
-                $dedup
+                $dedup,
+                (int) $job->id
             );
         }
 
@@ -116,8 +117,14 @@ class SavedSearchAlertService
         return $search->last_alerted_at->lte(now()->subMinutes($freq));
     }
 
-    private function createNotification(User $user, string $type, string $title, string $message, string $dedupKey): int
-    {
+    private function createNotification(
+        User $user,
+        string $type,
+        string $title,
+        string $message,
+        string $dedupKey,
+        ?int $jobListingId = null
+    ): int {
         try {
             Notification::create([
                 'user_id' => $user->id,
@@ -125,6 +132,7 @@ class SavedSearchAlertService
                 'title' => $title,
                 'message' => $message,
                 'application_id' => null,
+                'job_listing_id' => $jobListingId,
                 'dedup_key' => $dedupKey,
             ]);
 

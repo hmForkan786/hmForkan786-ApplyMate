@@ -17,6 +17,7 @@ class ResumeAnalysisController extends Controller
     {
         $data = $request->validate([
             'resume_id' => ['required', 'integer', 'exists:resumes,id'],
+            'job_description' => ['nullable', 'string', 'max:12000'],
         ]);
 
         $resume = Resume::findOrFail($data['resume_id']);
@@ -25,7 +26,7 @@ class ResumeAnalysisController extends Controller
         }
 
         try {
-            $analysis = $this->service->analyze($request->user(), $resume);
+            $analysis = $this->service->analyze($request->user(), $resume, $data['job_description'] ?? null);
         } catch (\RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }

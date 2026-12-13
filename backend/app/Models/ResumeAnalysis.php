@@ -11,6 +11,9 @@ class ResumeAnalysis extends Model
         'user_id',
         'resume_id',
         'status',
+        'generated_by_provider',
+        'generated_by_model',
+        'is_mock',
         'extracted',
         'profile_gaps',
         'suggestions',
@@ -20,6 +23,7 @@ class ResumeAnalysis extends Model
     protected function casts(): array
     {
         return [
+            'is_mock' => 'boolean',
             'extracted' => 'array',
             'profile_gaps' => 'array',
             'suggestions' => 'array',

@@ -13,6 +13,7 @@ class Notification extends Model
         'title',
         'message',
         'application_id',
+        'job_listing_id',
         'dedup_key',
         'read_at',
     ];
@@ -32,5 +33,10 @@ class Notification extends Model
     public function application(): BelongsTo
     {
         return $this->belongsTo(Application::class);
+    }
+
+    public function jobListing(): BelongsTo
+    {
+        return $this->belongsTo(\App\Models\JobListing::class);
     }
 }

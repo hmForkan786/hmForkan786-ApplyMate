@@ -42,6 +42,10 @@ class BrowserTaskTest extends TestCase
 
     public function test_task_dispatch_and_result(): void
     {
+        config([
+            'services.browser_worker.url' => 'http://127.0.0.1:8100',
+            'services.browser_worker.token' => 'test-worker-token',
+        ]);
         Http::fake([
             '127.0.0.1:8100/tasks' => Http::response([
                 'status' => 'completed',
@@ -79,6 +83,10 @@ class BrowserTaskTest extends TestCase
             'retry_count' => 0,
         ]);
 
+        config([
+            'services.browser_worker.url' => 'http://127.0.0.1:8100',
+            'services.browser_worker.token' => 'test-worker-token',
+        ]);
         Http::fake([
             '127.0.0.1:8100/tasks' => Http::response(['status' => 'completed', 'title' => 'X'], 200),
         ]);
@@ -108,8 +116,12 @@ class BrowserTaskTest extends TestCase
 
     public function test_health_endpoint(): void
     {
+        config([
+            'services.browser_worker.url' => 'http://127.0.0.1:8100',
+            'services.browser_worker.token' => 'test-worker-token',
+        ]);
         Http::fake([
-            '127.0.0.1:8100/health' => Http::response(['status' => 'ok', 'version' => '1.0.0'], 200),
+            '127.0.0.1:8100/health/ready' => Http::response(['status' => 'ok', 'readiness' => 'ready', 'version' => '1.0.0'], 200),
         ]);
 
         $this->registerAndLogin();

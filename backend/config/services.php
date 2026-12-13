@@ -37,8 +37,23 @@ return [
 
     // Local Python browser worker (read-only extraction/form analysis). Token must match worker WORKER_TOKEN.
     'browser_worker' => [
-        'url' => env('BROWSER_WORKER_URL', 'http://127.0.0.1:8100'),
-        'token' => env('BROWSER_WORKER_TOKEN', 'change-me'),
+        'url' => env('BROWSER_WORKER_URL', ''),
+        'token' => env('BROWSER_WORKER_TOKEN', ''),
     ],
 
+
+    // HMAC-signed Laravel → Python extraction bridge. Both values must be
+    // owner-configured; an empty secret or URL keeps the bridge fail-closed.
+    'source_worker' => [
+        'url' => env('SOURCE_WORKER_URL', ''),
+        'secret' => env('SOURCE_WORKER_SECRET', ''),
+        'timeout' => (int) env('SOURCE_WORKER_TIMEOUT', 15),
+    ],
+
+    // Read-only Gmail integration. Credentials come from owner-provided env values.
+    'gmail' => [
+        'client_id' => env('GMAIL_CLIENT_ID'),
+        'client_secret' => env('GMAIL_CLIENT_SECRET'),
+        'redirect_uri' => env('GMAIL_REDIRECT_URI'),
+    ],
 ];

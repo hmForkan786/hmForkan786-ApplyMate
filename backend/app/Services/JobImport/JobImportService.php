@@ -150,6 +150,12 @@ class JobImportService
 
         // Normalized company + title + location duplicate key.
         $dedupHash = JobListing::dedupHashFor($company, $title, $location);
+        $contentHash = app(\App\Services\JobDeduplicationService::class)->contentHash([
+            'company_name' => $company,
+            'title' => $title,
+            'location' => $location,
+            'description' => $description,
+        ]);
 
         $employmentType = $this->normalizeEmploymentType($item['employment_type'] ?? null);
         $remoteType = $this->normalizeRemoteType($item['remote_type'] ?? null, $title, $description);
@@ -170,11 +176,14 @@ class JobImportService
             'salary_period' => $this->cleanText($item['salary_period'] ?? null),
             'description' => $description,
             'requirements' => $this->cleanDescription($item['requirements'] ?? null) ?: null,
+            'required_skills' => $this->normalizeStringArray($item['required_skills'] ?? null),
+            'preferred_skills' => $this->normalizeStringArray($item['preferred_skills'] ?? null),
             'application_deadline' => $this->normalizeDate($item['application_deadline'] ?? null),
             'expires_at' => $this->normalizeDate($item['expires_at'] ?? null),
             'source_url' => $url,
             'url_hash' => $urlHash,
             'dedup_hash' => $dedupHash,
+            'content_hash' => $contentHash,
             'external_id' => $this->cleanText($item['external_id'] ?? null),
             'sponsorship_status' => $this->normalizeSponsorship($item['sponsorship_status'] ?? null),
             'sponsorship_evidence' => $this->cleanText($item['sponsorship_evidence'] ?? null),
@@ -237,6 +246,31 @@ class JobImportService
         }
 
         return $normalized;
+    }
+
+    /**
+     * @return list<string>|null
+     */
+    private function normalizeStringArray(mixed $value): ?array
+    {
+        if (! is_array($value)) {
+            return null;
+        }
+
+        $items = [];
+        foreach ($value as $entry) {
+            if (! is_scalar($entry)) {
+                continue;
+            }
+            $text = trim((string) $entry);
+            if ($text !== '' && strlen($text) <= 60) {
+                $items[] = $text;
+            }
+        }
+
+        $items = array_values(array_unique($items));
+
+        return $items === [] ? null : $items;
     }
 
     private function cleanText(mixed $value): ?string
