@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Services\AppKeyFormat;
 use App\Services\PipeRuntimeAppKeyClient;
 use App\Services\RuntimeAppKeyClient;
 use Illuminate\Support\ServiceProvider;
@@ -19,6 +20,25 @@ class RuntimeAppKeyServiceProvider extends ServiceProvider
         // Otherwise PHPUnit's application bootstrap must not open a helper pipe.
         $environment = config('app.env');
         if ($environment === 'testing' && ! $this->app->bound(RuntimeAppKeyClient::class)) {
+            return;
+        }
+
+        // Hosted/cPanel deployments use the standard .env APP_KEY. Fail closed
+        // if it is missing or malformed; never fall back to the Runtime Manager
+        // pipe in this mode. Config caching is allowed here.
+        if (config('runtime.hosted_mode', false)) {
+            // `php artisan key:generate` must be able to boot before APP_KEY
+            // exists; every other command/request requires a valid key.
+            $argv = $_SERVER['argv'] ?? [];
+            if (is_array($argv) && in_array('key:generate', $argv, true)) {
+                return;
+            }
+
+            $key = config('app.key');
+            if (! $this->validHostedKey($key)) {
+                throw new RuntimeException('app_key_missing_or_invalid');
+            }
+
             return;
         }
 
@@ -50,5 +70,32 @@ class RuntimeAppKeyServiceProvider extends ServiceProvider
         if ($previous !== null) {
             config(['app.previous_keys' => [$previous]]);
         }
+    }
+
+    /**
+     * Hosted mode uses the standard Laravel .env APP_KEY. The runtime pipe
+     * uses the unpadded 43-char form while `php artisan key:generate` emits
+     * the equivalent padded 44-char form; accept both canonical encodings.
+     */
+    private function validHostedKey(mixed $key): bool
+    {
+        if (! is_string($key) || $key === '') {
+            return false;
+        }
+
+        if (AppKeyFormat::valid($key)) {
+            return true;
+        }
+
+        if (! str_starts_with($key, 'base64:')) {
+            return false;
+        }
+
+        $encoded = substr($key, 7);
+        $decoded = base64_decode($encoded, true);
+
+        return $decoded !== false
+            && strlen($decoded) === 32
+            && $encoded === base64_encode($decoded);
     }
 }

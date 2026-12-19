@@ -2,11 +2,17 @@
 
 namespace App\Services\JobImport;
 
+use App\Services\SourceValidationService;
+
 class UrlSafety
 {
     public static function isSafe(string $url): bool
     {
-        return self::validateInitialUrl($url);
+        // A single authoritative SSRF check: scheme, credentials, host
+        // denylist, DNS resolution and non-public IPv4/IPv6 ranges.
+        $checked = app(SourceValidationService::class)->checkUrl($url);
+
+        return (bool) ($checked['ok'] ?? false);
     }
 
     public static function isSafeRedirectChain(string $url, int $maxRedirects = 5): bool
@@ -70,33 +76,7 @@ class UrlSafety
 
     private static function validateInitialUrl(string $url): bool
     {
-        if (! filter_var($url, FILTER_VALIDATE_URL)) {
-            return false;
-        }
-
-        $scheme = parse_url($url, PHP_URL_SCHEME);
-        if (! in_array($scheme, ['http', 'https'], true)) {
-            return false;
-        }
-
-        $host = parse_url($url, PHP_URL_HOST);
-        if (! $host) {
-            return false;
-        }
-
-        if (in_array(strtolower($host), ['localhost', '127.0.0.1', '::1'], true)) {
-            return false;
-        }
-
-        $ip = gethostbyname($host);
-        if ($ip === $host) {
-            return false;
-        }
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-            return false;
-        }
-
-        return true;
+        return self::isSafe($url);
     }
 
     private static function resolveUrl(string $base, string $location): ?string

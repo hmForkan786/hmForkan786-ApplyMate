@@ -59,8 +59,13 @@ $app = Application::configure(basePath: dirname(__DIR__))
 
         // Global named API limiter (per-user keying, env-configurable via
         // config/rate_limits.php). Laravel's throttle middleware returns a
-        // JSON 429 with a Retry-After header for API/JSON requests.
-        $middleware->api(append: ['throttle:api']);
+        // JSON 429 with a Retry-After header for API/JSON requests. The
+        // suspension gate runs on the same authenticated API pipeline so a
+        // disabled account cannot keep using an existing session or token.
+        $middleware->api(append: [
+            'throttle:api',
+            \App\Http\Middleware\EnsureAccountIsActive::class,
+        ]);
 
         // Count ordinary application requests and enforce drain admission.
         // Control routes and health probes are excluded by the middleware.
@@ -75,6 +80,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'admin' => \App\Http\Middleware\EnsureUserIsAdmin::class,
             'permission' => \App\Http\Middleware\EnsurePermission::class,
+            'active' => \App\Http\Middleware\EnsureAccountIsActive::class,
         ]);
         // Override the default redirectGuestsTo callback (which calls route('login'))
         // so unauthenticated API requests throw AuthenticationException instead of

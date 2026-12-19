@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -16,7 +17,8 @@ class EnsureUserIsAdmin
     {
         $user = $request->user();
 
-        if (! $user
+        if (! $user instanceof User
+            || $user->isSuspended()
             || ! ($user->hasRole('super-admin') || $user->hasRole('admin')
                 || ((bool) $user->is_admin && $user->roles->isEmpty()))
         ) {

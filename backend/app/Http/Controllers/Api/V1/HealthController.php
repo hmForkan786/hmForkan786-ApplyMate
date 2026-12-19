@@ -15,7 +15,7 @@ class HealthController extends Controller
     /**
      * The application API version reported by the health endpoint.
      */
-    public const APP_VERSION = '1.0.0';
+    public const APP_VERSION = '1.0.1';
 
     /**
      * Handle the incoming request.

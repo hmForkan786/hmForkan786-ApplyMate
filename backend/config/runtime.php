@@ -2,6 +2,14 @@
 
 return [
     /*
+     * Hosted/cPanel deployment mode. When enabled, Laravel uses the standard
+     * .env database and APP_KEY configuration instead of the Windows Runtime
+     * Manager pipe, allows config caching, and disables desktop runtime drain
+     * tracking. Never enable this for the packaged desktop app.
+     */
+    'hosted_mode' => (bool) env('APPLYMATE_HOSTED_MODE', false),
+
+    /*
      * Development-only escape hatch for running directly under XAMPP without
      * the packaged Runtime Manager. Keep disabled in deployed environments.
      */
@@ -12,6 +20,12 @@ return [
      * The plaintext credential is never stored here or passed to the browser.
      */
     'control_hash' => env('APPLYMATE_RUNTIME_CONTROL_HASH', ''),
+
+    /*
+     * Runtime state directory written by the launcher (startup-status.json).
+     * Read-only for diagnostics; never contains secrets.
+     */
+    'state_dir' => env('APPLYMATE_STATE_DIR'),
 
     /*
      * Fresh identifier supplied by Runtime Manager for each Laravel launch.

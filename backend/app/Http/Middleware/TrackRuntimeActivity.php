@@ -18,6 +18,12 @@ class TrackRuntimeActivity
 
     public function handle(Request $request, Closure $next): Response
     {
+        // Hosted/cPanel deployments have no desktop Runtime Manager and no
+        // drain/exit lifecycle. Skip the per-request activity file writes.
+        if (config('runtime.hosted_mode', false)) {
+            return $next($request);
+        }
+
         $path = $request->path();
         if (str_starts_with($path, 'api/v1/runtime')
             || in_array($path, ['up', 'api/v1/health'], true)

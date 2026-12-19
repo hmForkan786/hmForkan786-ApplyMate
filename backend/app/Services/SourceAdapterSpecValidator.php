@@ -228,6 +228,17 @@ class SourceAdapterSpecValidator
             return $this->fail('fixture_no_job_links', 'Fixture yielded no job links.');
         }
 
+        // Evaluate fields inside the first job card so a multi-card fixture
+        // reports that card's own title/company instead of the page-wide first match.
+        $firstLink = null;
+        foreach ($this->nodes($xpath, (string) ($spec['selectors']['job_link'] ?? '')) as $node) {
+            if ($node instanceof \DOMElement) {
+                $firstLink = $node;
+                break;
+            }
+        }
+        $root = $firstLink !== null ? $this->cardRoot($firstLink) : null;
+
         $sampleUrl = $this->absoluteUrl((string) $links[0], (string) ($spec['pagination']['pattern'] ?? 'https://example.com'));
         $check = $this->validation->checkUrl($sampleUrl);
         if (! $check['ok']) {
@@ -235,12 +246,12 @@ class SourceAdapterSpecValidator
         }
 
         $item = [
-            'title' => $this->text($xpath, (string) ($spec['selectors']['title'] ?? '')),
-            'company_name' => $this->text($xpath, (string) ($spec['selectors']['company'] ?? '')),
-            'location' => $this->text($xpath, (string) ($spec['selectors']['location'] ?? '')),
-            'description' => $this->text($xpath, (string) ($spec['selectors']['description'] ?? '')),
-            'employment_type' => $this->text($xpath, (string) ($spec['selectors']['employment_type'] ?? '')),
-            'salary' => $this->text($xpath, (string) ($spec['selectors']['salary'] ?? '')),
+            'title' => $this->text($xpath, (string) ($spec['selectors']['title'] ?? ''), $root),
+            'company_name' => $this->text($xpath, (string) ($spec['selectors']['company'] ?? ''), $root),
+            'location' => $this->text($xpath, (string) ($spec['selectors']['location'] ?? ''), $root),
+            'description' => $this->text($xpath, (string) ($spec['selectors']['description'] ?? ''), $root),
+            'employment_type' => $this->text($xpath, (string) ($spec['selectors']['employment_type'] ?? ''), $root),
+            'salary' => $this->text($xpath, (string) ($spec['selectors']['salary'] ?? ''), $root),
             'source_url' => $sampleUrl,
         ];
         $normalized = $this->normalization->normalize($item, $source);
@@ -255,14 +266,20 @@ class SourceAdapterSpecValidator
         ];
     }
 
+    public const MAX_EXTRACT_CHARS = 2097152;
+
     /**
      * Extract a bounded sample with an already validated/approved spec.
+     *
+     * The live-extraction bound is larger than the fixture bound (256 KB)
+     * because browser-rendered listing pages are often bigger; fixtures stay
+     * strictly smaller at approval time.
      *
      * @return list<array<string, string>>
      */
     public function extractItems(array $spec, string $html): array
     {
-        if (mb_strlen($html) > 262144 || preg_match('/<!DOCTYPE[^>]*\[/i', $html) === 1) {
+        if (mb_strlen($html) > self::MAX_EXTRACT_CHARS || preg_match('/<!DOCTYPE[^>]*\[/i', $html) === 1) {
             return [];
         }
         $dom = new \DOMDocument();
@@ -284,13 +301,14 @@ class SourceAdapterSpecValidator
             if (! $this->validation->checkUrl($url)['ok']) {
                 continue;
             }
+            $root = $this->cardRoot($node);
             $items[] = [
-                'title' => $this->text($xpath, (string) ($spec['selectors']['title'] ?? '')),
-                'company_name' => $this->text($xpath, (string) ($spec['selectors']['company'] ?? '')),
-                'location' => $this->text($xpath, (string) ($spec['selectors']['location'] ?? '')),
-                'description' => $this->text($xpath, (string) ($spec['selectors']['description'] ?? '')),
-                'employment_type' => $this->text($xpath, (string) ($spec['selectors']['employment_type'] ?? '')),
-                'salary' => $this->text($xpath, (string) ($spec['selectors']['salary'] ?? '')),
+                'title' => $this->text($xpath, (string) ($spec['selectors']['title'] ?? ''), $root),
+                'company_name' => $this->text($xpath, (string) ($spec['selectors']['company'] ?? ''), $root),
+                'location' => $this->text($xpath, (string) ($spec['selectors']['location'] ?? ''), $root),
+                'description' => $this->text($xpath, (string) ($spec['selectors']['description'] ?? ''), $root),
+                'employment_type' => $this->text($xpath, (string) ($spec['selectors']['employment_type'] ?? ''), $root),
+                'salary' => $this->text($xpath, (string) ($spec['selectors']['salary'] ?? ''), $root),
                 'source_url' => $url,
             ];
             if (count($items) >= 10) {
@@ -301,15 +319,42 @@ class SourceAdapterSpecValidator
         return $items;
     }
 
+    /**
+     * Nearest card-like ancestor of a job link. Field selectors are evaluated
+     * inside it so every listing gets its own title/company instead of the
+     * first match on the page. Returns null when no card boundary is found,
+     * in which case field lookups stay document-wide (previous behavior).
+     */
+    private function cardRoot(\DOMNode $node): ?\DOMNode
+    {
+        $candidate = $node;
+        $depth = 0;
+        while ($candidate instanceof \DOMElement && $depth < 12) {
+            $tag = strtolower($candidate->tagName);
+            $class = strtolower($candidate->getAttribute('class'));
+            if (in_array($tag, ['article', 'li', 'tr', 'section'], true)
+                || preg_match('/(card|item|result|row|listing|offer|vacanc|stellenangebot)/', $class) === 1) {
+                return $candidate;
+            }
+            $candidate = $candidate->parentNode;
+            $depth++;
+        }
+
+        return null;
+    }
+
     /** @return list<\DOMNode> */
-    private function nodes(\DOMXPath $xpath, string $selector): array
+    private function nodes(\DOMXPath $xpath, string $selector, ?\DOMNode $context = null): array
     {
         if ($selector === '') {
             return [];
         }
         $expression = $this->selectorToXPath($selector);
+        if ($context !== null) {
+            $expression = './/' . ltrim(substr($expression, 2), '/');
+        }
         $result = [];
-        $nodeList = @$xpath->query($expression);
+        $nodeList = @$xpath->query($expression, $context);
         if ($nodeList !== false) {
             foreach ($nodeList as $node) {
                 $result[] = $node;
@@ -319,9 +364,9 @@ class SourceAdapterSpecValidator
         return $result;
     }
 
-    private function text(\DOMXPath $xpath, string $selector): string
+    private function text(\DOMXPath $xpath, string $selector, ?\DOMNode $context = null): string
     {
-        foreach ($this->nodes($xpath, $selector) as $node) {
+        foreach ($this->nodes($xpath, $selector, $context) as $node) {
             $text = trim(preg_replace('/\s+/', ' ', $node->textContent) ?? '');
             if ($text !== '') {
                 return mb_substr($text, 0, 2000);

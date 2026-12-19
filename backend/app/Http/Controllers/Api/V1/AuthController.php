@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use App\Services\AuditLogger;
+use App\Services\SystemSettingsService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rules\Password;
@@ -21,6 +23,12 @@ class AuthController extends Controller
             return $this->sessionRequired();
         }
 
+        if (! SystemSettingsService::registrationEnabled()) {
+            return response()->json([
+                'message' => 'New account registration is currently disabled by the administrator.',
+            ], 403);
+        }
+
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:users'],
@@ -28,6 +36,7 @@ class AuthController extends Controller
         ]);
 
         $user = User::create($data);
+        AuditLogger::record('user.registered', $user, ['email' => $user->email], $user);
 
         Auth::guard('web')->login($user);
         $request->session()->regenerate();
@@ -56,6 +65,21 @@ class AuthController extends Controller
             throw ValidationException::withMessages([
                 'email' => __('auth.failed'),
             ]);
+        }
+
+        $user = Auth::user();
+
+        // Suspended accounts must never obtain a session. The credential check
+        // above already succeeded, so revealing the suspension here does not
+        // disclose whether the email exists to an attacker without the password.
+        if ($user instanceof User && $user->isSuspended()) {
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return response()->json([
+                'message' => 'This account has been suspended.',
+            ], 403);
         }
 
         $request->session()->regenerate();

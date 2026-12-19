@@ -60,7 +60,7 @@ class SoftDeletesTest extends TestCase
 
     public function test_job_delete_soft_deletes_and_restore_makes_it_visible_again(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->create(['is_admin' => true]);
         $job = $this->makeJob();
         $this->loginAs($user);
 
@@ -132,7 +132,7 @@ class SoftDeletesTest extends TestCase
 
     public function test_saved_jobs_excludes_soft_deleted_jobs_without_nulls(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->create(['is_admin' => true]);
         $job = $this->makeJob();
         $this->loginAs($user);
 

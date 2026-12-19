@@ -50,6 +50,12 @@ return [
     'download_timeout_seconds' => (int) env('APPLYMATE_UPDATE_DOWNLOAD_TIMEOUT', 60),
 
     /*
+     * Upper bound on the total uncompressed size an update package may expand
+     * to during verification and extraction (decompression-bomb guard).
+     */
+    'max_uncompressed_bytes' => (int) env('APPLYMATE_UPDATE_MAX_UNCOMPRESSED_BYTES', 2147483648),
+
+    /*
     |--------------------------------------------------------------------------
     | Managed Installation Layout
     |--------------------------------------------------------------------------

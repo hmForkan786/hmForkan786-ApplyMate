@@ -5,7 +5,7 @@ namespace App\Services\JobImport\Adapters;
 use App\Models\JobSource;
 use App\Services\JobImport\Contracts\JobSourceAdapter;
 use App\Services\JobImport\UrlSafety;
-use Illuminate\Support\Facades\Http;
+use App\Services\SourceValidationService;
 
 class RssAdapter implements JobSourceAdapter
 {
@@ -18,11 +18,17 @@ class RssAdapter implements JobSourceAdapter
     {
         $config = $source->config ?? [];
         $url = $config['feed_url'] ?? $source->base_url;
-        if (! $url || ! UrlSafety::isSafe($url) || ! UrlSafety::isSafeRedirectChain($url)) {
+        if (! $url || ! UrlSafety::isSafe($url)) {
             throw new \RuntimeException('Unsafe or missing feed URL.');
         }
 
-        $response = Http::timeout(15)->withoutRedirecting()->get($url);
+        // Fetch through the IP-pinned SSRF-safe client, not an unpinned
+        // second lookup that could be rebound between check and connect.
+        $result = app(SourceValidationService::class)->fetchPinned((string) $url);
+        if (! ($result['ok'] ?? false) || ! isset($result['response'])) {
+            throw new \RuntimeException('Feed request failed safely.');
+        }
+        $response = $result['response'];
         if (! $response->successful()) {
             throw new \RuntimeException('Feed request failed: ' . $response->status());
         }

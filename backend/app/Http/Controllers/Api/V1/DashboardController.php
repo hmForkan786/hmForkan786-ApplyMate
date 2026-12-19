@@ -7,6 +7,7 @@ use App\Models\Application;
 use App\Models\JobListing;
 use App\Models\Profile;
 use App\Services\JobMatchingService;
+use App\Services\SystemSettingsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -52,11 +53,12 @@ class DashboardController extends Controller
 
         $recentActivity = $apps->sortByDesc('updated_at')->take(5)->values();
 
-        // Recommended count (jobs with score >= 60, excluding applied)
+        // Recommended count (jobs at or above the administrator-set minimum, excluding applied)
+        $minScore = SystemSettingsService::recommendedMinScore();
         $appliedIds = $apps->pluck('job_listing_id')->all();
         $recommendedCount = JobListing::whereNotIn('id', $appliedIds ?: [0])
             ->get()
-            ->filter(fn ($job) => $this->matcher->score($job, $user, $user->profile)['score'] >= 60)
+            ->filter(fn ($job) => $this->matcher->score($job, $user, $user->profile)['score'] >= $minScore)
             ->count();
 
         // Profile completion
@@ -83,6 +85,7 @@ class DashboardController extends Controller
             'overdue_followups' => $overdueFollowups,
             'recent_activity' => $recentActivity,
             'recommended_count' => $recommendedCount,
+            'recommended_min_score' => $minScore,
             'profile_completion' => $profileCompletion,
         ]);
     }

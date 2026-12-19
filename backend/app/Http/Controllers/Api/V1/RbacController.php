@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -44,6 +45,7 @@ class RbacController extends Controller
         $role->permissions()->sync(
             Permission::whereIn('name', $data['permissions'])->pluck('id')->all()
         );
+        AuditLogger::record('rbac.role_permissions_updated', $role, ['permissions' => array_values($data['permissions'])]);
 
         return response()->json([
             'message' => 'Role permissions updated.',
@@ -72,6 +74,7 @@ class RbacController extends Controller
         $user->roles()->sync([$role->id]);
         $user->is_admin = in_array($role->name, ['admin'], true);
         $user->save();
+        AuditLogger::record('rbac.role_assigned', $user, ['role' => $role->name]);
 
         return response()->json([
             'message' => 'Role assigned.',

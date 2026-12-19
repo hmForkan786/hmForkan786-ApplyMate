@@ -218,6 +218,13 @@ class BackupService
             return ['verified' => false, 'error' => $unsafe];
         }
 
+        $oversized = $this->assertArchiveExpansionWithinLimit($zip);
+        if ($oversized !== null) {
+            $zip->close();
+
+            return ['verified' => false, 'error' => $oversized];
+        }
+
         $manifestJson = $zip->getFromName('manifest.json');
         if ($manifestJson === false) {
             $zip->close();
@@ -282,6 +289,59 @@ class BackupService
         }
 
         return null;
+    }
+
+    /**
+     * Guard against decompression bombs by capping the total uncompressed
+     * size declared by an archive before it is extracted.
+     */
+    public function assertArchiveExpansionWithinLimit(ZipArchive $zip, ?int $maxBytes = null): ?string
+    {
+        $maxBytes ??= max(1, (int) config('backup.max_uncompressed_bytes', 4294967296));
+
+        $total = 0;
+        for ($index = 0; $index < $zip->numFiles; $index++) {
+            $stat = $zip->statIndex($index);
+            if ($stat === false) {
+                return 'unreadable archive entry at index ' . $index;
+            }
+            $total += (int) ($stat['size'] ?? 0);
+            if ($total > $maxBytes) {
+                return 'archive expands beyond the allowed limit';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Copy an archive entry stream while enforcing a hard byte budget, so a
+     * crafted archive whose declared sizes lie cannot exhaust the disk.
+     *
+     * @param resource $input
+     * @param resource $output
+     */
+    public function copyStreamWithLimit($input, $output, int $maxBytes): int
+    {
+        $copied = 0;
+        while (! feof($input)) {
+            $chunk = fread($input, 1048576);
+            if ($chunk === false) {
+                throw new \RuntimeException('Unable to read archive entry.');
+            }
+            if ($chunk === '') {
+                break;
+            }
+            $copied += strlen($chunk);
+            if ($copied > $maxBytes) {
+                throw new \RuntimeException('Archive expansion limit exceeded.');
+            }
+            if (fwrite($output, $chunk) === false) {
+                throw new \RuntimeException('Unable to write extracted file.');
+            }
+        }
+
+        return $copied;
     }
 
     public function entryNameIsSafe(string $name): bool
@@ -531,7 +591,8 @@ class BackupService
                 continue;
             }
             $path = (string) $record->archive_path;
-            if (File::exists($path) && str_starts_with($path, rtrim($policy->destination(), DIRECTORY_SEPARATOR))) {
+            $destinationPrefix = rtrim($policy->destination(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+            if (File::exists($path) && str_starts_with($path, $destinationPrefix)) {
                 File::delete($path);
             }
             $record->delete();

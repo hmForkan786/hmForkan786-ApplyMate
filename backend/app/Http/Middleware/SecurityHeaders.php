@@ -66,6 +66,12 @@ class SecurityHeaders
         $response->headers->set('X-Frame-Options', 'DENY');
         $response->headers->set('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
 
+        // HSTS is only meaningful (and safe) once the app is actually served
+        // over HTTPS. Local HTTP installs must never pin a browser to HTTPS.
+        if (app()->bound('request') && request()->isSecure()) {
+            $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+        }
+
         // Error responses must not be cached; a successful document shell
         // already sets its own no-store header in routes/web.php.
         if ($response->getStatusCode() >= 400) {

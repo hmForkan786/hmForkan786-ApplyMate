@@ -1,0 +1,11 @@
+/* ApplyMate brand tokens. Derived from the official logo artwork. */
+:root {
+    --am-navy: #07164f;
+    --am-royal-blue: #123db5;
+    --am-electric-blue: #087bff;
+    --am-cyan: #12d9f4;
+    --am-cyan-text: #12b8d9; /* accessible cyan for text on white */
+    --am-purple: #5914c8;
+    --am-gold: #ffb21a;
+    --am-white: #ffffff;
+}

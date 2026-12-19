@@ -80,3 +80,25 @@ php artisan applymate:create-admin --name='…' --email='…' --password='…'
   `backend/config/rate_limits.php`.
 - Regular self-registration (`POST /api/v1/auth/register`) creates standard
   users only — it never grants admin roles.
+
+## Packaged Windows desktop install (per-PC local database)
+
+The installer builds a per-user desktop install under
+`%LOCALAPPDATA%\Programs\ApplyMate` with its own local database under
+`%APPDATA%\ApplyMate`. Registration in the desktop UI creates a standard
+`user` only, and there is no UI flow to create the first Super Admin. On each
+PC, while ApplyMate is running, create the first Super Admin from a normal
+PowerShell window as the same Windows user (no Windows administrator/UAC
+rights required):
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\create-super-admin.ps1
+```
+
+The script reads the local runtime port and the DPAPI-protected `APP_KEY`,
+then invokes the shipped `applymate:create-admin --super-admin` command. The
+password is prompted hidden and is not placed in command-line arguments or
+written to disk. Use `-Check` to verify the runtime and command wiring without
+creating an account. This creates one new account only and does not modify
+existing users. Each PC has its own local database and encrypted settings, so
+accounts and API connections must be created on the PC where they are used.

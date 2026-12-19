@@ -27,6 +27,12 @@ class RuntimeDatabaseConfigServiceProvider extends ServiceProvider
             return;
         }
 
+        // Hosted/cPanel deployments use standard Laravel DB_* environment
+        // configuration; there is no local Runtime Manager pipe to query.
+        if (config('runtime.hosted_mode', false)) {
+            return;
+        }
+
         if (! $this->app->bound(RuntimeConfigClient::class)) {
             $this->app->singleton(RuntimeConfigClient::class, fn () => new RuntimeConfigClient());
         }

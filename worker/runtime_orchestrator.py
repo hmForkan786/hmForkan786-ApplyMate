@@ -42,8 +42,45 @@ LARAVEL_TIMEOUT_S = 90
 WORKER_TIMEOUT_S = 60
 MAX_ATTEMPTS = 2
 
+# Composer's ext-* requirements are mostly compiled into the packaged PHP.
+# These DLLs are shipped in runtime/php/ext and must be enabled explicitly.
+# pdo_mysql is a runtime requirement for Laravel's MySQL connection even
+# though it is not declared as a Composer package requirement.
+PHP_EXTERNAL_EXTENSIONS = ("fileinfo", "mbstring", "openssl", "pdo_mysql", "zip", "sodium")
+
+# Source import accepts files up to 10 MB (SourceImportService::MAX_BYTES).
+# The packaged PHP defaults are upload_max_filesize=2M / post_max_size=8M, so
+# without explicit limits valid imports are rejected before Laravel sees them.
+# post_max_size leaves room for multipart boundaries and form fields.
+PHP_LARAVEL_INI = (
+    ("upload_max_filesize", "10M"),
+    ("post_max_size", "12M"),
+    ("memory_limit", "256M"),
+    ("max_execution_time", "120"),
+    ("max_input_time", "120"),
+)
+
+
+def php_extension_args(php_path: Path) -> list[str]:
+    """Return -d flags for the packaged PHP extension DLLs Laravel needs."""
+    extension_dir = php_path.parent / "ext"
+    args = ["-d", f"extension_dir={extension_dir}"]
+    for name in PHP_EXTERNAL_EXTENSIONS:
+        args.extend(["-d", f"extension={name}"])
+    return args
+
+
+def php_laravel_args(php_path: Path) -> list[str]:
+    """Return the full packaged-PHP CLI flags for Laravel server and workers."""
+    args = ["-d", "opcache.enable_cli=0", *php_extension_args(php_path)]
+    for key, value in PHP_LARAVEL_INI:
+        args.extend(["-d", f"{key}={value}"])
+    return args
+
+
 WAITING, STARTING, RUNNING, FAILED = "WAITING", "STARTING", "RUNNING", "FAILED"
-COMPONENTS = ("runtime_manager", "mariadb", "laravel_api", "python_worker", "frontend")
+COMPONENTS = ("runtime_manager", "mariadb", "laravel_api", "python_worker",
+              "queue_worker", "scheduler", "frontend")
 
 
 def _normal_drive_path(value: str) -> str:
@@ -331,6 +368,21 @@ class Status:
     def __init__(self, path: Path):
         self.path = path
         self.components = {name: {"state": WAITING, "message": ""} for name in COMPONENTS}
+        # Merge the last written state so a partial orchestrator invocation
+        # (for example starting only the queue worker) never reports other
+        # components as WAITING when they are in fact running.
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            existing = None
+        stored = (existing or {}).get("components", {})
+        if isinstance(stored, dict):
+            for name, value in stored.items():
+                if name in self.components and isinstance(value, dict):
+                    self.components[name] = {
+                        "state": str(value.get("state", WAITING)),
+                        "message": str(value.get("message", "")),
+                    }
 
     def set(self, component: str, state: str, message: str = "") -> None:
         self.components[component] = {"state": state, "message": message}
@@ -400,6 +452,7 @@ class Orchestrator:
         # an absolute cache prefix. Extended-length paths break PHP rename().
         cache_prefix = ""
         return {
+            "APPLYMATE_INSTALL_ROOT": str(self.install_root),
             "APPLYMATE_USER_DATA_ROOT": str(paths["user_data_root"]),
             "APPLYMATE_STATE_DIR": str(self.state_dir),
             "LARAVEL_STORAGE_PATH": str(paths["storage"]),
@@ -676,7 +729,14 @@ class Orchestrator:
             directory.mkdir(parents=True, exist_ok=True)
 
     def migrate_if_required(self, paths: dict[str, Path]) -> bool:
-        """Run migrations only on a fresh database (approved first-boot policy)."""
+        """Run pending migrations on every start (idempotent).
+
+        Existing databases must still receive additive migrations when the
+        shipped code moves ahead of the installed schema; skipping them on
+        non-fresh databases leaves new columns/tables missing and breaks
+        model queries at runtime. ``artisan migrate`` is a no-op when the
+        database is already up to date.
+        """
         self.prepare_directories(paths)
         port = self.pids.get("mariadb_port")
         check = query_mariadb(
@@ -686,14 +746,13 @@ class Orchestrator:
         )
         if check.returncode != 0:
             raise StartupError("database_unavailable")
-        if check.stdout.strip().splitlines()[-1].strip() not in ("0", ""):
-            return False
         environment = {k: v for k, v in os.environ.items()
                        if k not in {"DB_HOST", "DB_PORT", "DB_DATABASE", "DB_USERNAME", "DB_PASSWORD"}}
         environment.update(self.laravel_path_environment())
         environment.update(self.laravel_environment())
         result = subprocess.run(
-            [str(paths["php"]), "-d", "opcache.enable_cli=0", "artisan", "migrate", "--force"],
+            [str(paths["php"]), *php_laravel_args(paths["php"]),
+             "artisan", "migrate", "--force"],
             cwd=str(paths["backend"]), env=environment, capture_output=True, text=True, timeout=900,
         )
         if result.returncode != 0:
@@ -745,11 +804,11 @@ class Orchestrator:
         if not isinstance(port, int) or port in FORBIDDEN_PORTS:
             raise StartupError("mariadb_port_missing")
         backend_port = select_port(LARAVEL_PORTS)
-        environment = {k: v for k, v in os.environ.items() if k not in {"DB_HOST", "DB_PORT", "DB_DATABASE", "DB_USERNAME", "DB_PASSWORD"}}
-        environment.update(self.laravel_path_environment())
-        environment.update(self.laravel_environment())
+        environment = self.laravel_child_environment()
+        # The packaged PHP ships without a php.ini. Enable the extension DLLs
+        # Laravel needs (database, mbstring, TLS, fileinfo) explicitly.
         child = subprocess.Popen(
-            [str(paths["php"]), "-d", "opcache.enable_cli=0",
+            [str(paths["php"]), *php_laravel_args(paths["php"]),
              "-S", f"127.0.0.1:{backend_port}", "-t", "public", "server.php"],
             cwd=str(paths["backend"]), env=environment,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -848,6 +907,57 @@ class Orchestrator:
         self.status.set("python_worker", RUNNING, f"healthy on 127.0.0.1:{port}")
         return child.pid
 
+    def laravel_child_environment(self) -> dict[str, str]:
+        """Environment for Laravel children (HTTP server and CLI workers)."""
+        environment = {k: v for k, v in os.environ.items()
+                       if k not in {"DB_HOST", "DB_PORT", "DB_DATABASE", "DB_USERNAME", "DB_PASSWORD"}}
+        environment.update(self.laravel_path_environment())
+        environment.update(self.laravel_environment())
+        return environment
+
+    def wait_child_stable(self, pid: int, seconds: float = 5.0) -> bool:
+        """A child without a readiness endpoint must stay alive for a bounded window."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if not process_alive(pid):
+                return False
+            time.sleep(0.5)
+        return process_alive(pid)
+
+    def start_laravel_cli(self, name: str, component: str, arguments: list[str],
+                          paths: dict[str, Path]) -> int:
+        """Start a long-running artisan child and verify it stays alive."""
+        self.status.set(component, STARTING)
+        existing = self.owned(name, paths["php"])
+        if existing:
+            self.status.set(component, RUNNING, "reused verified instance")
+            return existing
+        child = subprocess.Popen(
+            [str(paths["php"]), *php_laravel_args(paths["php"]), *arguments],
+            cwd=str(paths["backend"]), env=self.laravel_child_environment(),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self.record_child(name, child)
+        if not self.wait_child_stable(child.pid):
+            self.terminate_owned(name, child.pid, paths["php"])
+            raise StartupError(f"{name}_failed")
+        self.status.set(component, RUNNING, " ".join(arguments))
+        return child.pid
+
+    def start_queue_worker(self, paths: dict[str, Path]) -> int:
+        """Process queued imports/alerts dispatched by the scheduler."""
+        return self.start_laravel_cli(
+            "queue", "queue_worker",
+            ["artisan", "queue:work", "database", "--sleep=3", "--tries=3"],
+            paths,
+        )
+
+    def start_scheduler(self, paths: dict[str, Path]) -> int:
+        """Run Laravel's scheduler (job-source syncs, alerts, notifications)."""
+        return self.start_laravel_cli(
+            "scheduler", "scheduler", ["artisan", "schedule:work"], paths)
+
     def start(self, skip_frontend: bool = False) -> int:
         paths = self.paths()
         try:
@@ -860,6 +970,8 @@ class Orchestrator:
             self.migrate_if_required(paths)
             self.start_laravel(paths)
             self.start_worker(paths)
+            self.start_queue_worker(paths)
+            self.start_scheduler(paths)
             if not skip_frontend:
                 self.status.set("frontend", RUNNING,
                                 f"http://127.0.0.1:{self.pids.get('laravel_port', 8080)}/")
@@ -881,6 +993,8 @@ class Orchestrator:
             "laravel": ("laravel_api",),
             "worker": ("python_worker",),
             "hmac": ("python_worker",),
+            "queue": ("queue_worker",),
+            "scheduler": ("scheduler",),
         }
         component = "runtime_manager"
         for prefix, names in mapping.items():
@@ -898,6 +1012,8 @@ class Orchestrator:
             "mariadb": paths["server"],
             "php": paths["php"],
             "worker": paths["python"],
+            "queue": paths["php"],
+            "scheduler": paths["php"],
             "helper": paths["helper"],
         }[name]
 
@@ -924,7 +1040,7 @@ class Orchestrator:
         installation datadir locked by our own server.
         """
         stopped: list[str] = []
-        for name in ("worker", "php", "mariadb", "helper"):
+        for name in ("scheduler", "queue", "worker", "php", "mariadb", "helper"):
             if name not in self.started_here:
                 continue
             if self.stop_component(name, self.paths()):
@@ -942,7 +1058,7 @@ class Orchestrator:
         paths = self.paths()
         stopped: list[str] = []
         failed: list[str] = []
-        for name in ("worker", "php", "mariadb", "helper"):
+        for name in ("scheduler", "queue", "worker", "php", "mariadb", "helper"):
             pid = self.pids.get(name)
             if not isinstance(pid, int) or pid <= 0:
                 continue

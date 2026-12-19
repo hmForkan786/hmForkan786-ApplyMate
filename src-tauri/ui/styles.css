@@ -1,0 +1,58 @@
+:root {
+  color-scheme: light dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  background: #f5f6f8;
+  color: #1f2430;
+}
+
+main {
+  width: min(560px, 90vw);
+  padding: 32px;
+  border: 1px solid #d7dbe3;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 24px;
+}
+
+.badge {
+  display: inline-block;
+  margin: 0 0 20px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #3b4acb;
+  font-size: 12px;
+}
+
+dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 160px 1fr;
+  gap: 10px 16px;
+  font-size: 14px;
+}
+
+dt {
+  font-weight: 600;
+  color: #4b5364;
+}
+
+dd {
+  margin: 0;
+}

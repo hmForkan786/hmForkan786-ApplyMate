@@ -33,9 +33,21 @@ class SourceDiscoveryService
 
         foreach ($results as $item) {
             $url = (string) ($item['url'] ?? '');
-            $evidence = $item['evidence_urls'] ?? ($url !== '' ? [$url] : []);
-            if (! is_array($evidence) || $evidence === []) {
+            $rawEvidence = $item['evidence_urls'] ?? ($url !== '' ? [$url] : []);
+            if (! is_array($rawEvidence) || $rawEvidence === []) {
                 continue; // No evidence means no discovery record.
+            }
+            // Evidence links are rendered as clickable anchors; only http(s)
+            // URLs without embedded credentials may be persisted.
+            $evidence = [];
+            foreach ($rawEvidence as $candidate) {
+                $safe = $this->safeEvidenceUrl($candidate);
+                if ($safe !== null) {
+                    $evidence[] = $safe;
+                }
+            }
+            if ($evidence === []) {
+                continue;
             }
             $check = $this->validation->checkUrl($url);
             if (! $check['ok']) {
@@ -57,7 +69,7 @@ class SourceDiscoveryService
                 'country_region' => isset($item['country_region']) ? (string) $item['country_region'] : null,
                 'search_query' => $query,
                 'discovered_at' => now(),
-                'evidence_urls' => array_values(array_map('strval', $evidence)),
+                'evidence_urls' => array_values($evidence),
                 'verification_status' => 'UNVERIFIED',
                 'confidence_score' => $score,
                 'confidence_basis' => 'search rank=' . $rank . '; evidence URL present; SSRF-safe URL',
@@ -78,5 +90,29 @@ class SourceDiscoveryService
         $record->update(['decision' => $decision]);
 
         return ['ok' => true, 'decision' => $record->decision];
+    }
+
+    /** Accept only absolute http(s) evidence URLs without embedded credentials. */
+    private function safeEvidenceUrl(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+        $url = trim($value);
+        if ($url === '' || strlen($url) > 2048) {
+            return null;
+        }
+        $parts = parse_url($url);
+        if (! is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return null;
+        }
+        if (! in_array(strtolower((string) $parts['scheme']), ['http', 'https'], true)) {
+            return null;
+        }
+        if (array_key_exists('user', $parts) || array_key_exists('pass', $parts)) {
+            return null;
+        }
+
+        return $url;
     }
 }

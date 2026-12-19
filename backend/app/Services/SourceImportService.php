@@ -189,13 +189,38 @@ class SourceImportService
         if ($handle === false) {
             return [['ok' => false, 'reason' => 'unreadable_file']];
         }
+        $delimiter = $this->detectCsvDelimiter($handle);
         $rows = [];
-        while (($row = fgetcsv($handle)) !== false && count($rows) <= self::MAX_ROWS + 1) {
-            $rows[] = array_map(fn ($cell) => (string) $cell, $row);
+        while (($row = fgetcsv($handle, null, $delimiter, '"', '')) !== false && count($rows) <= self::MAX_ROWS + 1) {
+            $cells = array_map(fn ($cell) => (string) $cell, $row);
+            if ($rows === [] && isset($cells[0])) {
+                // Excel's "CSV UTF-8" export prefixes the first header with a BOM.
+                $cells[0] = preg_replace('/^\xEF\xBB\xBF/', '', $cells[0]) ?? $cells[0];
+            }
+            $rows[] = $cells;
         }
         fclose($handle);
 
         return $rows;
+    }
+
+    /** @param resource $handle */
+    private function detectCsvDelimiter($handle): string
+    {
+        $line = fgets($handle);
+        rewind($handle);
+        if (! is_string($line)) {
+            return ',';
+        }
+        $counts = [
+            ',' => substr_count($line, ','),
+            ';' => substr_count($line, ';'),
+            "\t" => substr_count($line, "\t"),
+        ];
+        arsort($counts);
+        $delimiter = array_key_first($counts);
+
+        return is_string($delimiter) && $counts[$delimiter] > 0 ? $delimiter : ',';
     }
 
     /** @return array<int, array<int, string>>|array<string, mixed> */
@@ -221,12 +246,17 @@ class SourceImportService
             $xml = @simplexml_load_string($sharedXml, 'SimpleXMLElement', LIBXML_NONET);
             if ($xml !== false) {
                 foreach ($xml->si as $si) {
-                    $shared[] = (string) $si->t;
+                    $shared[] = $this->xlsxNodeText($si);
                 }
             }
         }
-        $sheetPath = $sheet ?: 'xl/worksheets/sheet1.xml';
-        $sheetXml = $zip->getFromName($sheetPath);
+        $resolved = $this->resolveSheetPath($zip, $sheet);
+        if (! $resolved['ok']) {
+            $zip->close();
+
+            return $resolved;
+        }
+        $sheetXml = $zip->getFromName($resolved['path']);
         $zip->close();
         if (! is_string($sheetXml)) {
             return ['ok' => false, 'reason' => 'sheet_missing'];
@@ -245,9 +275,13 @@ class SourceImportService
                 foreach (str_split($col) as $char) {
                     $index = $index * 26 + (ord($char) - 64);
                 }
-                $value = (string) ($cell->v ?? '');
-                if ((string) ($cell['t'] ?? '') === 's' && isset($shared[(int) $value])) {
-                    $value = $shared[(int) $value];
+                $type = (string) ($cell['t'] ?? '');
+                if ($type === 's' && isset($shared[(int) ($cell->v ?? '')])) {
+                    $value = $shared[(int) $cell->v];
+                } elseif ($type === 'inlineStr') {
+                    $value = isset($cell->is) ? $this->xlsxNodeText($cell->is) : '';
+                } else {
+                    $value = (string) ($cell->v ?? '');
                 }
                 $cells[$index - 1] = $value;
             }
@@ -256,6 +290,137 @@ class SourceImportService
         }
 
         return $rows;
+    }
+
+    /** Concatenates plain and rich-text runs from a shared/inline string node. */
+    private function xlsxNodeText(\SimpleXMLElement $node): string
+    {
+        $text = '';
+        foreach ($node->children() as $child) {
+            $name = $child->getName();
+            if ($name === 't') {
+                $text .= (string) $child;
+            } elseif ($name === 'r') {
+                foreach ($child->children() as $runChild) {
+                    if ($runChild->getName() === 't') {
+                        $text .= (string) $runChild;
+                    }
+                }
+            }
+        }
+
+        return $text;
+    }
+
+    /** @return array{ok: bool, path?: string, reason?: string} */
+    private function resolveSheetPath(ZipArchive $zip, ?string $sheet): array
+    {
+        $requested = trim((string) $sheet);
+        if ($requested !== '') {
+            $clean = ltrim(str_replace('\\', '/', $requested), '/');
+            $candidates = [$clean];
+            if (! str_starts_with($clean, 'xl/')) {
+                $candidates[] = 'xl/' . $clean;
+            }
+            foreach ($candidates as $candidate) {
+                if (str_contains($candidate, '/') && $zip->locateName($candidate) !== false) {
+                    return ['ok' => true, 'path' => $candidate];
+                }
+            }
+        }
+
+        $workbook = $this->workbookSheets($zip);
+        if ($workbook['ok']) {
+            $sheets = $workbook['sheets'];
+            if ($requested !== '') {
+                foreach ($sheets as $entry) {
+                    if (mb_strtolower(trim($entry['name'])) === mb_strtolower($requested)) {
+                        return ['ok' => true, 'path' => $entry['path']];
+                    }
+                }
+
+                return ['ok' => false, 'reason' => 'sheet_not_found'];
+            }
+            if ($sheets !== []) {
+                return ['ok' => true, 'path' => $sheets[0]['path']];
+            }
+        } elseif ($requested !== '') {
+            return $workbook;
+        }
+
+        if ($requested !== '') {
+            return ['ok' => false, 'reason' => 'sheet_not_found'];
+        }
+
+        return ['ok' => true, 'path' => 'xl/worksheets/sheet1.xml'];
+    }
+
+    /** @return array{ok: bool, sheets?: list<array{name: string, path: string}>, reason?: string} */
+    private function workbookSheets(ZipArchive $zip): array
+    {
+        $workbookXml = $zip->getFromName('xl/workbook.xml');
+        if (! is_string($workbookXml)) {
+            return ['ok' => false, 'reason' => 'sheet_missing'];
+        }
+        $workbook = @simplexml_load_string($workbookXml, 'SimpleXMLElement', LIBXML_NONET);
+        if ($workbook === false) {
+            return ['ok' => false, 'reason' => 'invalid_xlsx_xml'];
+        }
+        $targets = [];
+        $relsXml = $zip->getFromName('xl/_rels/workbook.xml.rels');
+        if (is_string($relsXml)) {
+            $rels = @simplexml_load_string($relsXml, 'SimpleXMLElement', LIBXML_NONET);
+            if ($rels === false) {
+                return ['ok' => false, 'reason' => 'invalid_xlsx_xml'];
+            }
+            foreach ($rels->Relationship as $rel) {
+                $id = (string) ($rel['Id'] ?? '');
+                $target = (string) ($rel['Target'] ?? '');
+                if ($id !== '' && $target !== '') {
+                    $targets[$id] = $this->normalizeXlsxTarget($target);
+                }
+            }
+        }
+        $sheets = [];
+        if (isset($workbook->sheets->sheet)) {
+            foreach ($workbook->sheets->sheet as $sheetNode) {
+                $name = (string) ($sheetNode['name'] ?? '');
+                $attributes = $sheetNode->attributes(
+                    'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+                );
+                $rid = $attributes !== null ? (string) ($attributes['id'] ?? '') : '';
+                $path = $targets[$rid] ?? '';
+                if ($path !== '') {
+                    $sheets[] = ['name' => $name, 'path' => $path];
+                }
+            }
+        }
+
+        return ['ok' => true, 'sheets' => $sheets];
+    }
+
+    private function normalizeXlsxTarget(string $target): string
+    {
+        $target = str_replace('\\', '/', trim($target));
+        if ($target === '') {
+            return '';
+        }
+        if (str_starts_with($target, '/')) {
+            return ltrim($target, '/');
+        }
+        $parts = [];
+        foreach (explode('/', 'xl/' . $target) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..') {
+                array_pop($parts);
+                continue;
+            }
+            $parts[] = $segment;
+        }
+
+        return implode('/', $parts);
     }
 
     /** @return list<string> */

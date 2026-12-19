@@ -1,0 +1,2 @@
+Scope: User
+WEBVIEW2_BROWSER_EXECUTABLE_FOLDER=C:\Program Files (x86)\Microsoft\EdgeWebView\Application\SetupMetrics

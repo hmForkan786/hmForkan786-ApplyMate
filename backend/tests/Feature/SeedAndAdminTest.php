@@ -75,7 +75,7 @@ class SeedAndAdminTest extends TestCase
         $exit = Artisan::call('applymate:create-admin', [
             '--name' => 'First Admin',
             '--email' => 'admin@example.com',
-            '--password' => 'correct-horse-battery',
+            '--password' => 'Correct-Horse-Battery-1!',
         ]);
 
         $this->assertSame(Command::SUCCESS, $exit);
@@ -83,7 +83,7 @@ class SeedAndAdminTest extends TestCase
         $user = User::where('email', 'admin@example.com')->firstOrFail();
         $this->assertTrue($user->is_admin);
         $this->assertTrue($user->hasRole('admin'));
-        $this->assertTrue(Hash::check('correct-horse-battery', $user->password));
+        $this->assertTrue(Hash::check('Correct-Horse-Battery-1!', $user->password));
     }
 
     public function test_create_admin_command_super_admin_flag(): void
@@ -91,7 +91,7 @@ class SeedAndAdminTest extends TestCase
         $exit = Artisan::call('applymate:create-admin', [
             '--name' => 'Root Admin',
             '--email' => 'root@example.com',
-            '--password' => 'correct-horse-battery',
+            '--password' => 'Correct-Horse-Battery-1!',
             '--super-admin' => true,
         ]);
 
@@ -107,7 +107,7 @@ class SeedAndAdminTest extends TestCase
         $args = [
             '--name' => 'Dup Admin',
             '--email' => 'dup@example.com',
-            '--password' => 'correct-horse-battery',
+            '--password' => 'Correct-Horse-Battery-1!',
         ];
 
         $this->assertSame(Command::SUCCESS, Artisan::call('applymate:create-admin', $args));
@@ -117,9 +117,9 @@ class SeedAndAdminTest extends TestCase
 
     public function test_create_admin_command_reads_password_from_env(): void
     {
-        putenv('APPLYMATE_ADMIN_PASSWORD=env-provided-secret-1');
-        $_ENV['APPLYMATE_ADMIN_PASSWORD'] = 'env-provided-secret-1';
-        $_SERVER['APPLYMATE_ADMIN_PASSWORD'] = 'env-provided-secret-1';
+        putenv('APPLYMATE_ADMIN_PASSWORD=Env-Provided-Secret-1!');
+        $_ENV['APPLYMATE_ADMIN_PASSWORD'] = 'Env-Provided-Secret-1!';
+        $_SERVER['APPLYMATE_ADMIN_PASSWORD'] = 'Env-Provided-Secret-1!';
 
         try {
             $exit = Artisan::call('applymate:create-admin', [
@@ -133,6 +133,6 @@ class SeedAndAdminTest extends TestCase
 
         $this->assertSame(Command::SUCCESS, $exit);
         $user = User::where('email', 'env-admin@example.com')->firstOrFail();
-        $this->assertTrue(Hash::check('env-provided-secret-1', $user->password));
+        $this->assertTrue(Hash::check('Env-Provided-Secret-1!', $user->password));
     }
 }

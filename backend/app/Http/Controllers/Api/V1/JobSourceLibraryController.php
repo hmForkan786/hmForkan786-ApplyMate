@@ -10,6 +10,7 @@ use App\Models\SourceDiscoveryResult;
 use App\Models\SourceIntegration;
 use App\Models\SourceSyncRun;
 use App\Services\SourceDiscoveryService;
+use App\Services\SourceDiagnosticsService;
 use App\Services\SourceStructureAnalyzerService;
 use App\Services\SourceHealthService;
 use App\Services\SourceImportService;
@@ -19,6 +20,7 @@ use App\Services\SourceSyncService;
 use App\Services\SourceValidationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 
 class JobSourceLibraryController extends Controller
 {
@@ -76,7 +78,7 @@ class JobSourceLibraryController extends Controller
         }
         $source = JobSource::create([
             'user_id' => $request->user()->id,
-            'name' => $data['website_name'] ?: (parse_url($canonical, PHP_URL_HOST) ?: 'Website'),
+            'name' => ($data['website_name'] ?? null) ?: (parse_url($canonical, PHP_URL_HOST) ?: 'Website'),
             'canonical_url' => $canonical,
             'base_url' => $canonical,
             'source_category' => $data['category'] ?? null,
@@ -130,6 +132,19 @@ class JobSourceLibraryController extends Controller
     {
         $request->validate(['sheet' => ['nullable', 'string', 'max:120']]);
         if (! $request->hasFile('file')) {
+            $upload = $request->file('file');
+            $uploadError = $upload instanceof UploadedFile
+                ? $upload->getError()
+                : ($_FILES['file']['error'] ?? null);
+            if (in_array($uploadError, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) {
+                return response()->json([
+                    'message' => 'The file exceeds the server upload limit (maximum 10 MB).',
+                ], 413);
+            }
+            if ($uploadError === UPLOAD_ERR_PARTIAL) {
+                return response()->json(['message' => 'The file upload was interrupted. Please try again.'], 422);
+            }
+
             return response()->json(['message' => 'File is required.'], 422);
         }
 
@@ -242,6 +257,13 @@ class JobSourceLibraryController extends Controller
         $data = $request->validate(['url' => ['required', 'string', 'max:1000']]);
 
         return response()->json(app(SourceValidationService::class)->validate($data['url']));
+    }
+
+    public function diagnose(Request $request, JobSource $jobSource): JsonResponse
+    {
+        $this->authorizeSource($request, $jobSource);
+
+        return response()->json(app(SourceDiagnosticsService::class)->diagnose($jobSource));
     }
 
     public function testConnection(Request $request, JobSource $jobSource): JsonResponse
@@ -389,12 +411,17 @@ class JobSourceLibraryController extends Controller
     public function adapters(Request $request, JobSource $jobSource): JsonResponse
     {
         $this->authorizeSource($request, $jobSource);
-        $ids = SourceIntegration::where('job_source_id', $jobSource->id)->pluck('id');
+        $userId = $request->user()->id;
+        $ids = SourceIntegration::where('job_source_id', $jobSource->id)
+            ->where('user_id', $userId)
+            ->pluck('id');
 
-        return response()->json(['data' => SourceAdapterVersion::whereIn('source_integration_id', $ids)
-            ->orWhere('user_id', $request->user()->id)
-            ->whereNull('source_integration_id')
-            ->latest()->get()]);
+        return response()->json(['data' => SourceAdapterVersion::where(function ($query) use ($ids, $userId): void {
+            $query->whereIn('source_integration_id', $ids)
+                ->orWhere(function ($unlinked) use ($userId): void {
+                    $unlinked->where('user_id', $userId)->whereNull('source_integration_id');
+                });
+        })->latest()->get()]);
     }
 
     public function syncRuns(Request $request, JobSource $jobSource): JsonResponse

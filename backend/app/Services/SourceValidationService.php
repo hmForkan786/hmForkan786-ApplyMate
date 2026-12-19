@@ -13,6 +13,45 @@ class SourceValidationService
     private const READ_TIMEOUT = 15;
     private const MAX_BODY = 2097152;
 
+    /**
+     * Non-public IPv4 ranges. This is intentionally broader than RFC1918:
+     * CGNAT/Tailscale, link-local metadata, documentation and benchmark nets
+     * must never be reachable through server-side fetches.
+     */
+    private const BLOCKED_IPV4 = [
+        '0.0.0.0/8',
+        '10.0.0.0/8',
+        '100.64.0.0/10',
+        '127.0.0.0/8',
+        '169.254.0.0/16',
+        '172.16.0.0/12',
+        '192.0.0.0/24',
+        '192.0.2.0/24',
+        '192.88.99.0/24',
+        '192.168.0.0/16',
+        '198.18.0.0/15',
+        '198.51.100.0/24',
+        '203.0.113.0/24',
+        '224.0.0.0/4',
+        '240.0.0.0/4',
+    ];
+
+    private const BLOCKED_IPV6 = [
+        '64:ff9b::/96',
+        '64:ff9b:1::/48',
+        '100::/64',
+        '2001::/32',
+        '2001:2::/48',
+        '2001:10::/28',
+        '2001:20::/28',
+        '2001:db8::/32',
+        '2002::/16',
+        '3fff::/20',
+        'fc00::/7',
+        'fe80::/10',
+        'ff00::/8',
+    ];
+
     /** @var callable|null */
     private $resolver;
 
@@ -72,6 +111,47 @@ class SourceValidationService
         return $this->fail('too_many_redirects', 'Redirect limit exceeded.');
     }
 
+    /**
+     * Fetch a page body through the same SSRF-safe checks as validate(),
+     * without the robots.txt gate (a single user-initiated page fetch is
+     * equivalent to the user opening the link in a browser).
+     *
+     * @return array<string, mixed> {ok, final_url, http_status, html} or a fail array
+     */
+    public function fetchHtml(string $url): array
+    {
+        $current = $url;
+        for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
+            $checked = $this->checkUrl($current);
+            if (! $checked['ok']) {
+                return $checked;
+            }
+            $response = $this->fetch($current, $checked);
+            if ($response === null) {
+                return $this->fail('request_failed', 'Request failed safely.');
+            }
+            if ($response->redirect()) {
+                $location = $response->header('Location');
+                if (! is_string($location) || $location === '') {
+                    return $this->fail('invalid_redirect', 'Redirect has no destination.');
+                }
+                $current = $this->absoluteUrl($location, $current);
+                continue;
+            }
+            if (! $response->successful()) {
+                return $this->fail('http_status', 'HTTP ' . $response->status(), ['http_status' => $response->status()]);
+            }
+            $body = (string) $response->body();
+            if (strlen($body) > self::MAX_BODY) {
+                return $this->fail('body_too_large', 'Response body exceeds limit.');
+            }
+
+            return ['ok' => true, 'final_url' => $current, 'http_status' => $response->status(), 'html' => $body];
+        }
+
+        return $this->fail('too_many_redirects', 'Redirect limit exceeded.');
+    }
+
     /** @return array<string, mixed> */
     public function checkUrl(string $url): array
     {
@@ -79,12 +159,19 @@ class SourceValidationService
         if (! is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
             return $this->fail('invalid_url', 'Invalid URL.');
         }
+        if (array_key_exists('user', $parts) || array_key_exists('pass', $parts)) {
+            return $this->fail('unsafe_credentials', 'URL credentials are not allowed.');
+        }
         $scheme = strtolower((string) $parts['scheme']);
         if (! in_array($scheme, ['http', 'https'], true)) {
             return $this->fail('unsafe_scheme', 'Only http and https are allowed.');
         }
-        $host = strtolower((string) $parts['host']);
-        if ($this->hostIsBlocked($host)) {
+        $host = strtolower(trim((string) $parts['host']));
+        if (str_starts_with($host, '[') && str_ends_with($host, ']')) {
+            $host = substr($host, 1, -1);
+        }
+        $host = rtrim($host, '.');
+        if ($host === '' || $this->hostIsBlocked($host)) {
             return $this->fail('unsafe_host', 'Host is not allowed.');
         }
         $port = (int) ($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
@@ -96,13 +183,47 @@ class SourceValidationService
         return ['ok' => true, 'host' => $host, 'port' => $port, 'ip' => $ip, 'scheme' => $scheme];
     }
 
+    /**
+     * Fetch a response through the same SSRF-safe, IP-pinned path used by
+     * validate()/fetchHtml(). Callers that need raw status/body (for example
+     * feed/API adapters) should use this instead of calling Http directly, so
+     * the DNS answer that was checked is also the address that is connected to.
+     *
+     * @return array<string, mixed> {ok, response} or a fail array
+     */
+    public function fetchPinned(string $url): array
+    {
+        $checked = $this->checkUrl($url);
+        if (! $checked['ok']) {
+            return $checked;
+        }
+
+        $response = $this->fetch($url, $checked);
+        if ($response === null) {
+            return $this->fail('request_failed', 'Request failed safely.');
+        }
+
+        // Adapters parse this body; refuse an oversized response before it
+        // reaches XML/JSON parsing even though the HTTP client buffered it.
+        if (strlen((string) $response->body()) > self::MAX_BODY) {
+            return $this->fail('body_too_large', 'Response body exceeds the fetch limit.');
+        }
+
+        return ['ok' => true, 'response' => $response];
+    }
+
     private function fetch(string $url, array $checked): ?Response
     {
         $options = ['verify' => true];
         // Pin the validated IP to the socket. Test doubles use a mock handler
         // which cannot honour cURL's resolve option; SSRF checks still run.
-        if (! app()->runningUnitTests()) {
-            $options['resolve'] = [$checked['host'] . ':' . $checked['port'] => $checked['ip']];
+        // Literal IP hosts need no DNS pin and IPv6 resolve entries must be
+        // bracketed for cURL.
+        if (! app()->runningUnitTests() && ! filter_var($checked['host'], FILTER_VALIDATE_IP)) {
+            $address = str_contains((string) $checked['ip'], ':')
+                ? '[' . $checked['ip'] . ']'
+                : $checked['ip'];
+            $options['resolve'] = [$checked['host'] . ':' . $checked['port'] => $address];
         }
         try {
             return Http::withOptions($options)
@@ -119,7 +240,10 @@ class SourceValidationService
     private function robots(string $target, array $checked): array
     {
         $defaultPort = $checked['scheme'] === 'https' ? 443 : 80;
-        $authority = $checked['host'] . ((int) $checked['port'] === $defaultPort ? '' : ':' . $checked['port']);
+        $authorityHost = filter_var($checked['host'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)
+            ? '[' . $checked['host'] . ']'
+            : $checked['host'];
+        $authority = $authorityHost . ((int) $checked['port'] === $defaultPort ? '' : ':' . $checked['port']);
         $robotsUrl = $checked['scheme'] . '://' . $authority . '/robots.txt';
         $check = $this->checkUrl($robotsUrl);
         if (! $check['ok']) {
@@ -229,14 +353,80 @@ class SourceValidationService
 
     private function ipIsBlocked(string $ip): bool
     {
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
-            return true;
-        }
-        if (str_starts_with($ip, '169.254.') || str_starts_with($ip, 'fe80:') || str_starts_with($ip, 'fc') || str_starts_with($ip, 'fd')) {
+        $packed = @inet_pton($ip);
+        if ($packed === false) {
             return true;
         }
 
+        if (strlen($packed) === 16) {
+            // IPv4-mapped IPv6 (::ffff:a.b.c.d) must be judged as IPv4.
+            if (substr($packed, 0, 10) === str_repeat("\0", 10)
+                && substr($packed, 10, 2) === "\xff\xff") {
+                $mapped = inet_ntop(substr($packed, 12));
+
+                return $mapped === false || $this->ipv4IsBlocked($mapped);
+            }
+
+            // Deprecated IPv4-compatible IPv6 (::/96), including :: and ::1.
+            if (substr($packed, 0, 12) === str_repeat("\0", 12)) {
+                return true;
+            }
+
+            foreach (self::BLOCKED_IPV6 as $cidr) {
+                if ($this->cidrContains($packed, $cidr)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        return $this->ipv4IsBlocked($ip);
+    }
+
+    private function ipv4IsBlocked(string $ip): bool
+    {
+        $packed = @inet_pton($ip);
+        if ($packed === false || strlen($packed) !== 4) {
+            return true;
+        }
+
+        foreach (self::BLOCKED_IPV4 as $cidr) {
+            if ($this->cidrContains($packed, $cidr)) {
+                return true;
+            }
+        }
+
         return false;
+    }
+
+    private function cidrContains(string $packed, string $cidr): bool
+    {
+        [$network, $bits] = array_pad(explode('/', $cidr, 2), 2, null);
+        $netPacked = @inet_pton((string) $network);
+        if ($netPacked === false || strlen($netPacked) !== strlen($packed)) {
+            return false;
+        }
+
+        $bits = (int) $bits;
+        $maxBits = strlen($packed) * 8;
+        if ($bits < 0 || $bits > $maxBits) {
+            return false;
+        }
+
+        $wholeBytes = intdiv($bits, 8);
+        if ($wholeBytes > 0 && substr($packed, 0, $wholeBytes) !== substr($netPacked, 0, $wholeBytes)) {
+            return false;
+        }
+
+        $remaining = $bits % 8;
+        if ($remaining === 0) {
+            return true;
+        }
+
+        $mask = (0xFF << (8 - $remaining)) & 0xFF;
+
+        return (ord($packed[$wholeBytes]) & $mask) === (ord($netPacked[$wholeBytes]) & $mask);
     }
 
     private function absoluteUrl(string $location, string $base): string
@@ -247,6 +437,7 @@ class SourceValidationService
         $parts = parse_url($base);
         $scheme = (string) ($parts['scheme'] ?? 'https');
         $host = (string) ($parts['host'] ?? '');
+        $host = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? '[' . $host . ']' : $host;
         $prefix = $scheme . '://' . $host . (isset($parts['port']) ? ':' . $parts['port'] : '');
 
         return str_starts_with($location, '/') ? $prefix . $location : $prefix . '/' . ltrim($location, '/');

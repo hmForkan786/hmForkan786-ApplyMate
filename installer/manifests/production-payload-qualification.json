@@ -1,0 +1,135 @@
+{
+  "components": [
+    {
+      "architecture": "x64",
+      "artifact": null,
+      "component": "PHP",
+      "dependencies": [
+        "VC++ 2017+ redistributable",
+        "16 required extensions incl. pdo_mysql"
+      ],
+      "filename": null,
+      "key": "php",
+      "license_id": "PHP License 3.01",
+      "official_source": "https://windows.php.net/download/",
+      "owner_decision": "D-03 CONDITIONAL \u2014 acquisition not authorized",
+      "reason": "No qualified 8.4.28 x64 TS VS17 artifact in project scope; acquisition not authorized.",
+      "redistribution": "BLOCKED (D-09)",
+      "relative_path": null,
+      "sha256": null,
+      "signature_status": "NOT VERIFIED",
+      "size": null,
+      "state": "BLOCKED",
+      "variant": "Thread Safe, VS17",
+      "vendor": "The PHP Group",
+      "version": "8.4.28"
+    },
+    {
+      "architecture": "x64",
+      "artifact": null,
+      "component": "MariaDB",
+      "dependencies": [
+        "isolated data directory",
+        "application-owned my.ini"
+      ],
+      "filename": null,
+      "key": "mariadb",
+      "license_id": "GPLv2 + THIRDPARTY notices",
+      "official_source": "https://mariadb.com/downloads/",
+      "owner_decision": "D-04 CONDITIONAL \u2014 acquisition not authorized",
+      "reason": "Official 10.11.20 Windows x64 ZIP verified technically (Prompt 11 smoke test); production qualification still blocked by D-04 acquisition authorization, D-09 redistribution approval and missing vendor signature verification.",
+      "redistribution": "BLOCKED (D-09)",
+      "relative_path": null,
+      "sha256": null,
+      "signature_status": "NOT VERIFIED",
+      "size": null,
+      "state": "BLOCKED",
+      "variant": "Windows ZIP distribution",
+      "vendor": "MariaDB Corporation Ab",
+      "version": "10.11.20"
+    },
+    {
+      "architecture": "x64",
+      "artifact": null,
+      "component": "Python",
+      "dependencies": [
+        "six exact pinned packages",
+        "Playwright 1.47.0"
+      ],
+      "filename": null,
+      "key": "python",
+      "license_id": "PSF License",
+      "official_source": "https://www.python.org/downloads/windows/",
+      "owner_decision": "D-05 CONDITIONAL \u2014 acquisition not authorized",
+      "reason": "No qualified 3.12.10 embeddable artifact in project scope; dev venv is 3.14.7 with drifted pins.",
+      "redistribution": "BLOCKED (D-09)",
+      "relative_path": null,
+      "sha256": null,
+      "signature_status": "NOT VERIFIED",
+      "size": null,
+      "state": "BLOCKED",
+      "variant": "Embeddable package",
+      "vendor": "Python Software Foundation",
+      "version": "3.12.10"
+    },
+    {
+      "architecture": "x64",
+      "artifact": null,
+      "component": "Chromium (Playwright r1134)",
+      "dependencies": [
+        "Playwright 1.47.0"
+      ],
+      "filename": null,
+      "key": "chromium",
+      "license_id": "BSD-style notices required",
+      "official_source": "https://playwright.dev/docs/browsers",
+      "owner_decision": "D-06 BLOCKED \u2014 acquisition and bundling prohibited",
+      "reason": "D-06 blocks Chromium acquisition/bundling; vendor digest unavailable in prior audit.",
+      "redistribution": "BLOCKED (D-09)",
+      "relative_path": null,
+      "sha256": null,
+      "signature_status": "NOT VERIFIED",
+      "size": null,
+      "state": "BLOCKED",
+      "variant": "Playwright browser bundle",
+      "vendor": "Playwright project",
+      "version": "r1134 / 129.0.6668.29"
+    },
+    {
+      "architecture": "x64",
+      "artifact": null,
+      "component": "WebView2 offline installer",
+      "dependencies": [
+        "Evergreen detection on target PC"
+      ],
+      "filename": null,
+      "key": "webview2",
+      "license_id": "Microsoft WebView2 Runtime license",
+      "official_source": "https://developer.microsoft.com/microsoft-edge/webview2/",
+      "owner_decision": "D-07 BLOCKED \u2014 offline installer and bundling prohibited",
+      "reason": "D-07 blocks WebView2 download/bundling; fresh-machine support cannot be claimed.",
+      "redistribution": "BLOCKED (D-09)",
+      "relative_path": null,
+      "sha256": null,
+      "signature_status": "NOT VERIFIED",
+      "size": null,
+      "state": "BLOCKED",
+      "variant": "Offline installer or fixed runtime",
+      "vendor": "Microsoft",
+      "version": "not selected"
+    }
+  ],
+  "generator": "applymate-production-qualification/1.0",
+  "mandatory_components": [
+    "php",
+    "mariadb",
+    "python"
+  ],
+  "schema_version": 1,
+  "states": [
+    "QUALIFIED",
+    "UNVERIFIED",
+    "BLOCKED",
+    "REJECTED"
+  ]
+}

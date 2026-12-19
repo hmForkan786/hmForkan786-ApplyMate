@@ -1,0 +1,41 @@
+ApplyMate — Third-Party Notices (UNSIGNED RELEASE CANDIDATE 0.1.0-p7-rc2)
+========================================================================
+
+This file provides attribution for third-party runtime components bundled into
+the internal, unsigned release candidate. Final legal review is required before
+public publication. All trademarks remain the property of their respective
+owners. The bundled binaries retain their original vendor licenses and notices.
+
+1. PHP 8.4.24 (Windows x64, CLI runtime and extensions)
+   Source: https://windows.php.net/download/
+   License: The PHP License, version 3.01
+   Copyright: The PHP Group
+   License text: https://www.php.net/license/3_01.txt
+
+2. MariaDB 10.11.20 (server, client and dump utilities, Windows x64)
+   Source: https://mariadb.org/download/
+   License: GNU General Public License v2 (server), LGPL for client libraries
+   Copyright: MariaDB Foundation and contributors
+   License and THIRDPARTY notices: https://mariadb.com/docs/server/legal/
+
+3. Python 3.14.7 and bundled site-packages (worker runtime)
+   Source: https://www.python.org/downloads/windows/
+   License: Python Software Foundation License
+   Copyright: Python Software Foundation
+   License text: https://docs.python.org/3/license.html
+   Third-party packages retain their own licenses (PSF, MIT, BSD, Apache-2.0).
+
+4. Playwright and Chromium (Playwright revision r1255, Chromium 159.0.8154.6)
+   Source: https://playwright.dev/ and https://playwright.azureedge.net/builds/chromium/
+   License: Playwright is Apache-2.0; Chromium is BSD-style with third-party components
+   Copyright: Microsoft Corporation (Playwright), Chromium authors
+   License text: https://github.com/microsoft/playwright/blob/main/LICENSE
+
+5. Microsoft Edge WebView2 Runtime 158.0.4370.61
+   Source: https://developer.microsoft.com/microsoft-edge/webview2/
+   License: Microsoft Edge WebView2 Runtime License (redistribution permitted
+            under the published terms for the fixed-version runtime)
+   Copyright: Microsoft Corporation
+   License text: https://aka.ms/webview2redistribution
+
+No third-party private keys, credentials or secrets are included in this bundle.

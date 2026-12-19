@@ -7,6 +7,7 @@ use App\Http\Requests\AssignUserRoleRequest;
 use App\Http\Requests\StoreUserRequest;
 use App\Http\Requests\UpdateUserRequest;
 use App\Http\Resources\UserResource;
+use App\Models\Role;
 use App\Models\User;
 use App\Services\UserManagementService;
 use Illuminate\Http\JsonResponse;
@@ -60,7 +61,10 @@ class UserManagementController extends Controller
 
     public function store(StoreUserRequest $request): JsonResponse
     {
-        $user = $this->users->create($request->validated(), $request->input('role'));
+        $roleName = $request->input('role');
+        $this->assertRoleAssignmentAllowed($request, is_string($roleName) ? $roleName : null);
+
+        $user = $this->users->create($request->validated(), $roleName, $request->user());
 
         return (new UserResource($user))->response()->setStatusCode(201);
     }
@@ -88,9 +92,33 @@ class UserManagementController extends Controller
 
     public function assignRole(AssignUserRoleRequest $request, User $user): UserResource
     {
-        $this->users->assignRole($user, $request->input('role'));
+        // Defense in depth: the form request already applies the policy.
+        Gate::authorize('assignRoles', $user);
+        $this->users->assignRole($user, (string) $request->input('role'), $request->user());
 
         return new UserResource($user->load('roles'));
+    }
+
+    /**
+     * Privileged roles (Admin / Super Admin) are Super-Admin-only, whether the
+     * role is set on an existing account or while creating a new one. Plain
+     * Admins may only create non-privileged accounts.
+     */
+    private function assertRoleAssignmentAllowed(Request $request, ?string $roleName): void
+    {
+        if ($roleName === null || $roleName === '' || $roleName === 'user') {
+            return;
+        }
+
+        $role = Role::where('name', $roleName)->first();
+        if (! $role) {
+            return;
+        }
+
+        $isPrivileged = $role->is_super_admin || in_array($role->name, ['admin', 'super-admin'], true);
+        if ($isPrivileged && ! $request->user()->isSuperAdmin()) {
+            abort(403, 'Only a Super Admin may assign this role.');
+        }
     }
 
     public function destroy(User $user): JsonResponse

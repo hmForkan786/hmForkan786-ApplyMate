@@ -77,6 +77,13 @@ class BackupPolicyService
         if ($installRoot !== '') {
             $dirs[] = rtrim($installRoot, DIRECTORY_SEPARATOR) . '/runtime/mariadb/bin';
         }
+        // Packaged layout: <install>/app/backend is the Laravel base path, so
+        // the bundled MariaDB client tools live two levels above it. This
+        // keeps discovery working even when APPLYMATE_INSTALL_ROOT is unset.
+        $derivedRoot = dirname(base_path(), 2);
+        if ($derivedRoot !== '' && $derivedRoot !== DIRECTORY_SEPARATOR) {
+            $dirs[] = rtrim($derivedRoot, DIRECTORY_SEPARATOR) . '/runtime/mariadb/bin';
+        }
         foreach ((array) config('backup.binaries.extra_dump_dirs', []) as $extra) {
             if (is_string($extra) && $extra !== '') {
                 $dirs[] = $extra;

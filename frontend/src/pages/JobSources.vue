@@ -69,7 +69,7 @@ async function runImport(id: number): Promise<void> {
     busyId.value = id;
     error.value = '';
     try {
-        await api.post(`/job-sources/${id}/import`);
+        await api.post(`/job-sources/${id}/import`, undefined, { timeout: 120_000 });
         await load();
 
         // Refresh the open history panel so it reflects the new run.

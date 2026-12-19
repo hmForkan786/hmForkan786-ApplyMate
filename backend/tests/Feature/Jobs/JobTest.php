@@ -16,7 +16,9 @@ class JobTest extends TestCase
 
     private function registerAndLogin(): \App\Models\User
     {
-        $user = \App\Models\User::factory()->create();
+        // Job catalogue mutations are administrative; creation still works for
+        // ordinary users, but this fixture exercises the full CRUD surface.
+        $user = \App\Models\User::factory()->create(['is_admin' => true]);
         $this->postJson('/api/v1/auth/login', [
             'email' => $user->email,
             'password' => 'password',

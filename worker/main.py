@@ -221,6 +221,11 @@ class TaskRequest(BaseModel):
     task_type: str = "extract_job"
 
 
+class RenderRequest(BaseModel):
+    url: str
+    max_bytes: int = 2 * 1024 * 1024
+
+
 class DiagnosticEchoRequest(BaseModel):
     marker: str
     nonce: str
@@ -250,10 +255,12 @@ def _safe_url(url: str) -> bool:
         return False
     if parsed.scheme not in ("http", "https"):
         return False
+    if parsed.username or parsed.password:
+        return False
     host = parsed.hostname
     if not host:
         return False
-    if host.lower() in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+    if host.lower().rstrip(".") in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
         return False
     try:
         addresses = {
@@ -271,7 +278,8 @@ def _safe_url(url: str) -> bool:
         except ValueError:
             return False
         if (
-            addr.is_private
+            not addr.is_global
+            or addr.is_private
             or addr.is_loopback
             or addr.is_reserved
             or addr.is_link_local
@@ -414,6 +422,47 @@ def run_task(req: TaskRequest, x_worker_token: str = Header(default="")):
             _IN_FLIGHT -= 1
             if _WORKER_STATE == "draining" and _IN_FLIGHT == 0:
                 _WORKER_STATE = "drained"
+
+
+@app.post("/render")
+def render_page(req: RenderRequest, x_worker_token: str = Header(default="")):
+    """Render one page in the browser and return the resulting HTML.
+
+    Used by the job-source pipeline for JavaScript-rendered listings. It is
+    read-only: the same SSRF guard and per-request interception as /tasks
+    apply, no form is filled and nothing is submitted.
+    """
+    _require_control_token(x_worker_token)
+    if not _safe_url(req.url):
+        raise HTTPException(status_code=400, detail="unsafe_url")
+    limit = max(1024, min(int(req.max_bytes), 4 * 1024 * 1024))
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=HEADLESS)
+            try:
+                context = browser.new_context()
+                page = context.new_page()
+                page.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
+                page.set_default_timeout(DEFAULT_ACTION_TIMEOUT_MS)
+
+                def _route_handler(route):
+                    if _safe_url(route.request.url):
+                        route.continue_()
+                    else:
+                        route.abort()
+
+                page.route("**/*", _route_handler)
+                page.goto(req.url, timeout=NAVIGATION_TIMEOUT_MS, wait_until="domcontentloaded")
+                html = page.content() or ""
+            finally:
+                browser.close()
+    except (PlaywrightTimeoutError, PlaywrightError) as exc:
+        error, category = _classify_exception(exc)
+        raise HTTPException(status_code=502, detail={"error": error, "category": category})
+    data = html.encode("utf-8")
+    if len(data) > limit:
+        return {"ok": False, "reason": "body_too_large", "bytes": len(data)}
+    return {"ok": True, "url": req.url, "bytes": len(data), "html": html}
 
 
 @app.post("/source-extract")

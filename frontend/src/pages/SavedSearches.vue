@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import PageHeading from '@/components/common/PageHeading.vue';
+import api from '@/services/api';
 import {
+    checkSavedSearch,
     deleteSavedSearch,
     listSavedSearches,
     updateSavedSearch,
@@ -11,13 +13,27 @@ import {
 
 /**
  * Saved Searches management.
- * Users can run, toggle alerts/frequency, rename, and delete their own searches.
- * Running restores criteria into the existing Jobs page (no duplicate search logic).
+ * Users can run, manually check alerts, toggle alerts/frequency, rename, and
+ * delete their own searches. Running restores criteria into the existing Jobs
+ * page; Check Now calls the existing server-side alert service and only reports
+ * in-app notifications actually created.
  */
+interface CheckFeedback {
+    loading: boolean;
+    message: string;
+    error: string;
+}
+
 const router = useRouter();
 const loading = ref(true);
 const error = ref('');
 const searches = ref<SavedSearch[]>([]);
+const unreadAlerts = ref<number | null>(null);
+const checkFeedback = reactive<Record<number, CheckFeedback>>({});
+
+function feedback(id: number): CheckFeedback {
+    return checkFeedback[id] ?? { loading: false, message: '', error: '' };
+}
 
 async function load(): Promise<void> {
     loading.value = true;
@@ -28,6 +44,55 @@ async function load(): Promise<void> {
         error.value = 'Failed to load saved searches.';
     } finally {
         loading.value = false;
+    }
+}
+
+function apiErrorMessage(e: unknown, fallback: string): string {
+    const message = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
+    return message || fallback;
+}
+
+function checkErrorMessage(e: unknown): string {
+    const status = (e as { response?: { status?: number } })?.response?.status;
+    if (status === 401 || status === 419) return 'Your session expired. Please sign in again.';
+    if (status === 403 || status === 404) return 'This saved search is no longer available.';
+    return apiErrorMessage(e, 'Failed to check this saved search. Please try again.');
+}
+
+async function refreshAlertInfo(): Promise<void> {
+    try {
+        searches.value = await listSavedSearches();
+    } catch {
+        // Keep the current list; the successful check result is still valid.
+    }
+
+    try {
+        const { data } = await api.get<{ unread?: number }>('/notifications/unread-count');
+        unreadAlerts.value = data.unread ?? 0;
+    } catch {
+        // Unread count is supplementary; never turn a successful check into an error.
+    }
+}
+
+async function checkNow(s: SavedSearch): Promise<void> {
+    if (feedback(s.id).loading) return;
+
+    checkFeedback[s.id] = { loading: true, message: '', error: '' };
+    error.value = '';
+
+    try {
+        const result = await checkSavedSearch(s.id);
+        Object.assign(s, result.saved_search);
+        checkFeedback[s.id] = {
+            loading: false,
+            message: result.message || (result.alerts_created === 0
+                ? 'No new alerts created. All recent matching jobs have already been checked.'
+                : `${result.alerts_created} new in-app alert${result.alerts_created === 1 ? '' : 's'} created.`),
+            error: '',
+        };
+        await refreshAlertInfo();
+    } catch (e: unknown) {
+        checkFeedback[s.id] = { loading: false, message: '', error: checkErrorMessage(e) };
     }
 }
 
@@ -107,8 +172,11 @@ onMounted(load);
 
 <template>
     <div>
-        <PageHeading title="Saved Searches" description="Save job searches, run them anytime, and get in-app alerts for new matching jobs." />
+        <PageHeading title="Saved Searches" description="Save job searches, run them anytime, and use Check Now to create in-app alerts for new matching jobs." />
 
+        <p v-if="unreadAlerts !== null" class="mb-4 text-sm text-slate-600" role="status">
+            In-app unread alerts: <span class="font-medium text-emerald-700">{{ unreadAlerts }}</span>
+        </p>
         <p v-if="error" class="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{{ error }}</p>
 
         <div v-if="loading" class="rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
@@ -135,11 +203,28 @@ onMounted(load);
                     </div>
                     <div class="flex flex-wrap gap-2">
                         <button type="button" class="btn-primary text-xs" @click="runSearch(s)">Run</button>
+                        <button
+                            type="button"
+                            class="btn-primary text-xs"
+                            :disabled="!s.alerts_enabled || feedback(s.id).loading"
+                            :title="s.alerts_enabled ? 'Check this saved search for newly discovered jobs' : 'Enable alerts to check this saved search'"
+                            @click="checkNow(s)"
+                        >
+                            {{ feedback(s.id).loading ? 'Checking…' : 'Check Now' }}
+                        </button>
                         <button type="button" class="btn-secondary text-xs" @click="rename(s)">Rename</button>
                         <button type="button" class="btn-secondary text-xs" @click="toggleAlerts(s)">{{ s.alerts_enabled ? 'Disable alerts' : 'Enable alerts' }}</button>
                         <button type="button" class="btn-secondary text-xs text-red-700" @click="remove(s)">Delete</button>
                     </div>
                 </div>
+
+                <p v-if="feedback(s.id).message" class="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800" role="status">
+                    {{ feedback(s.id).message }}
+                </p>
+                <p v-if="feedback(s.id).error" class="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700" role="alert">
+                    {{ feedback(s.id).error }}
+                </p>
+
                 <div v-if="s.alerts_enabled" class="mt-3 flex items-center gap-2">
                     <label class="text-xs text-slate-600">Alert frequency</label>
                     <select class="input w-auto text-xs" :value="s.alert_frequency_minutes" @change="changeFrequency(s, Number(($event.target as HTMLSelectElement).value))">
@@ -159,6 +244,7 @@ onMounted(load);
 .input { border: 1px solid #cbd5e1; border-radius: 0.5rem; padding: 0.4rem 0.6rem; font-size: 0.875rem; }
 .btn-primary { border-radius: 0.5rem; background: #10b981; padding: 0.4rem 0.75rem; font-size: 0.75rem; font-weight: 600; color: #0f172a; }
 .btn-primary:hover { background: #34d399; }
+.btn-primary:disabled { cursor: not-allowed; opacity: 0.55; background: #94a3b8; }
 .btn-secondary { border-radius: 0.5rem; border: 1px solid #cbd5e1; padding: 0.4rem 0.75rem; font-size: 0.75rem; font-weight: 500; color: #334155; }
 .btn-secondary:hover { background: #f8fafc; }
 </style>

@@ -90,6 +90,10 @@ class UserManagementTest extends TestCase
         $this->postJson("/api/v1/admin/users/{$target->id}/role", ['role' => 'admin'], self::SPA_HEADERS)->assertStatus(403);
         $this->patchJson("/api/v1/admin/users/{$super->id}", ['name' => 'Hacked'], self::SPA_HEADERS)->assertStatus(403);
         $this->postJson("/api/v1/admin/users/{$super->id}/suspend", [], self::SPA_HEADERS)->assertStatus(403);
+
+        // Admin cannot mint a privileged account either.
+        $this->postJson('/api/v1/admin/users', $this->newUserData(['role' => 'admin']), self::SPA_HEADERS)->assertStatus(403);
+        $this->postJson('/api/v1/admin/users', $this->newUserData(['role' => 'super-admin']), self::SPA_HEADERS)->assertStatus(403);
     }
 
     public function test_super_admin_can_perform_authorized_operations(): void
@@ -130,7 +134,7 @@ class UserManagementTest extends TestCase
         $this->withRole('user', ['name' => 'Searchable Name', 'email' => 'searchable@example.test']);
         $moderator = $this->withRole('moderator', ['email' => 'moderator-filter@example.test']);
         $suspended = $this->withRole('user', ['email' => 'suspended-filter@example.test']);
-        $suspended->update(['suspended_at' => now()]);
+        $suspended->forceFill(['suspended_at' => now()])->save();
 
         $this->getJson('/api/v1/admin/users?search=searchable', self::SPA_HEADERS)
             ->assertStatus(200)

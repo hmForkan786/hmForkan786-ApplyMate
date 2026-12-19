@@ -11,3 +11,85 @@
     --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
 }
+
+/*
+ * Smart form controls (site-wide, including login).
+ * Tailwind color utilities (e.g. border-slate-300) set border-color but no
+ * border width without the forms plugin, which made fields look borderless
+ * and left the browser's harsh black focus outline as the only feedback.
+ * This layer gives every text-like field a visible border and a soft
+ * emerald focus ring, with no behaviour changes. Inputs that intentionally
+ * opt out with Tailwind's border-0 class keep their borderless style.
+ */
+input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']),
+select,
+textarea {
+    border: 1px solid #cbd5e1;
+    border-radius: 0.5rem;
+    background-color: #fff;
+    box-shadow: 0 1px 2px 0 rgb(15 23 42 / 0.04);
+    outline: none;
+    transition:
+        border-color 0.15s ease,
+        box-shadow 0.15s ease;
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):hover:not(:disabled),
+select:hover:not(:disabled),
+textarea:hover:not(:disabled) {
+    border-color: #94a3b8;
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):focus,
+select:focus,
+textarea:focus {
+    border-color: #10b981;
+    box-shadow: 0 0 0 3px rgb(16 185 129 / 0.18);
+    outline: none;
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):disabled,
+select:disabled,
+textarea:disabled {
+    background-color: #f8fafc;
+    color: #64748b;
+}
+
+::placeholder {
+    color: #94a3b8;
+    opacity: 1;
+}
+
+/* Soft keyboard-focus ring for interactive elements (no black outline). */
+button:focus-visible,
+a:focus-visible,
+input[type='checkbox']:focus-visible,
+input[type='radio']:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgb(16 185 129 / 0.25);
+}
+
+::selection {
+    background-color: rgb(16 185 129 / 0.2);
+}
+
+/* Slim, unobtrusive scrollbars inside the desktop webview. */
+*::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+    background-color: #cbd5e1;
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+    background-color: #94a3b8;
+}

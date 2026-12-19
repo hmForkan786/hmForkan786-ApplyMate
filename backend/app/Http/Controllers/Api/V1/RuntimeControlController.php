@@ -17,6 +17,9 @@ class RuntimeControlController extends Controller
 {
     private function authorized(Request $request): bool
     {
+        if ($this->hosted()) {
+            return false;
+        }
         $expected = (string) config('runtime.control_hash', '');
         if ($expected === '') {
             return false;
@@ -31,6 +34,20 @@ class RuntimeControlController extends Controller
     private function deny(): JsonResponse
     {
         return response()->json(['success' => false, 'error' => 'unauthorized'], 401);
+    }
+
+    private function hosted(): bool
+    {
+        return (bool) config('runtime.hosted_mode', false);
+    }
+
+    private function hostedLeaseResponse(?string $clientId = null): JsonResponse
+    {
+        return response()->json(array_filter([
+            'success' => true,
+            'client_id' => $clientId,
+            'expires_at' => now()->addHour()->timestamp,
+        ], static fn ($value): bool => $value !== null));
     }
 
     public function activity(Request $request): JsonResponse
@@ -90,6 +107,10 @@ class RuntimeControlController extends Controller
 
     public function registerSession(Request $request): JsonResponse
     {
+        if ($this->hosted()) {
+            return $this->hostedLeaseResponse((string) $request->input('client_id', ''));
+        }
+
         $clientId = (string) $request->input('client_id', '');
         $kind = (string) $request->input('kind', 'dashboard');
         if ($clientId === '' || strlen($clientId) > 64
@@ -107,6 +128,10 @@ class RuntimeControlController extends Controller
 
     public function heartbeatSession(Request $request): JsonResponse
     {
+        if ($this->hosted()) {
+            return $this->hostedLeaseResponse();
+        }
+
         $clientId = (string) $request->input('client_id', '');
         if ($clientId === '') {
             return response()->json(['success' => false, 'error' => 'invalid_lease'], 422);
@@ -120,6 +145,10 @@ class RuntimeControlController extends Controller
 
     public function markSessionUnknown(Request $request): JsonResponse
     {
+        if ($this->hosted()) {
+            return response()->json(['success' => true, 'state' => 'unknown']);
+        }
+
         $clientId = (string) $request->input('client_id', '');
         if ($clientId === '' || strlen($clientId) > 64
             || ! preg_match('/^[a-f0-9]{16,64}$/', $clientId)) {
@@ -131,6 +160,10 @@ class RuntimeControlController extends Controller
 
     public function releaseSession(Request $request): JsonResponse
     {
+        if ($this->hosted()) {
+            return response()->json(['success' => true]);
+        }
+
         $clientId = (string) $request->input('client_id', '');
         if ($clientId === '') {
             return response()->json(['success' => false, 'error' => 'invalid_lease'], 422);

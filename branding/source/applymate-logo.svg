@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0A2A9E"/>
+      <stop offset="0.45" stop-color="#123DB5"/>
+      <stop offset="0.78" stop-color="#3A18B8"/>
+      <stop offset="1" stop-color="#5914C8"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.78" cy="0.2" r="0.75">
+      <stop offset="0" stop-color="#12D9F4" stop-opacity="0.35"/>
+      <stop offset="0.55" stop-color="#12D9F4" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#12D9F4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="aFill" x1="0" y1="0" x2="0.25" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DCE6FF"/>
+    </linearGradient>
+    <linearGradient id="swoosh" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0AA9FF"/>
+      <stop offset="0.6" stop-color="#12D9F4"/>
+      <stop offset="1" stop-color="#9BFFF7"/>
+    </linearGradient>
+    <linearGradient id="case" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#8FE9FF"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFB21A" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#FFB21A"/>
+      <stop offset="1" stop-color="#FFB21A" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="232" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1024" height="1024" rx="232" fill="url(#glow)"/>
+  <path d="M382 672 L512 208 L642 672" fill="none" stroke="url(#aFill)" stroke-width="104" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M438 545 L586 545" stroke="url(#aFill)" stroke-width="86" stroke-linecap="round"/>
+  <path d="M286 556 C404 622 556 546 720 388 C556 534 414 604 314 552 Z" fill="url(#swoosh)"/>
+  <path d="M696 372 c30 -26 66 -40 100 -46 c-22 8 -40 20 -54 36 c-8 10 -16 16 -28 22 z" fill="#FFFFFF"/>
+  <path d="M686 380 l24 -6 l16 20 l-18 -6 l-10 12 l-4 -10 z" fill="#FFFFFF"/>
+  <rect x="444" y="540" width="148" height="106" rx="18" fill="url(#case)"/>
+  <path d="M486 540 v-24 a16 16 0 0 1 16 -16 h32 a16 16 0 0 1 16 16 v24" fill="none" stroke="#FFFFFF" stroke-width="16"/>
+  <rect x="502" y="582" width="32" height="26" rx="6" fill="#123DB5"/>
+  <text x="512" y="884" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="700" font-size="146" letter-spacing="-4"><tspan fill="#FFFFFF">Apply</tspan><tspan fill="#12D9F4">Mate</tspan></text>
+  <path d="M352 926 Q512 958 672 918" fill="none" stroke="url(#gold)" stroke-width="10" stroke-linecap="round"/>
+</svg>

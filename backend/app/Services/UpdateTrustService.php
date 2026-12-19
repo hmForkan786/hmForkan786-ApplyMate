@@ -49,7 +49,9 @@ class UpdateTrustService
      */
     public function verify(array $manifest, ?bool $required = null): array
     {
-        $required ??= $this->required();
+        // Trust material implies enforcement: once a verification key is
+        // configured, an unsigned manifest must not silently pass.
+        $required ??= $this->required() || $this->configured();
 
         $signature = (string) ($manifest['signature'] ?? '');
         $keyId = (string) ($manifest['key_id'] ?? '');

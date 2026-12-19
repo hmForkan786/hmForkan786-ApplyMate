@@ -52,6 +52,12 @@ return [
     'max_archive_bytes' => (int) env('APPLYMATE_BACKUP_MAX_ARCHIVE_BYTES', 2147483648),
 
     /*
+     * Upper bound on the total uncompressed size a backup archive may expand
+     * to during verification and restore (decompression-bomb guard).
+     */
+    'max_uncompressed_bytes' => (int) env('APPLYMATE_BACKUP_MAX_UNCOMPRESSED_BYTES', 4294967296),
+
+    /*
      * Candidate directories for database client binaries. No global PATH
      * assumption is made; the first existing executable wins.
      */

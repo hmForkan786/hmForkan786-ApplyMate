@@ -23,6 +23,7 @@ import {
 import { getApplicationReadiness, getApplicationWorkflow, updateReadinessProgress } from '@/services/job';
 import type { ReadinessAssessment, WorkflowSummary } from '@/types/job';
 import type { Application, ApplicationStatus, ExecutionState } from '@/types/application';
+import { safeExternalUrl } from '@/utils/url';
 
 const loading = ref(true);
 const error = ref('');
@@ -936,8 +937,8 @@ onMounted(load);
                                     {{ executionStatusLabel(executions[app.id].execution_status) }}
                                 </span>
                             </p>
-                            <p v-if="executions[app.id].apply_url" class="break-all text-xs text-slate-700">
-                                Apply URL: <a :href="executions[app.id].apply_url as string" target="_blank" rel="noopener noreferrer" class="text-indigo-700 underline">Open external application ↗</a>
+                            <p v-if="safeExternalUrl(executions[app.id].apply_url)" class="break-all text-xs text-slate-700">
+                                Apply URL: <a :href="safeExternalUrl(executions[app.id].apply_url) ?? undefined" target="_blank" rel="noopener noreferrer" class="text-indigo-700 underline">Open external application ↗</a>
                             </p>
                             <p v-else class="text-xs text-slate-600">No safe external apply URL available.</p>
 

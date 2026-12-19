@@ -30,6 +30,7 @@ const sponsorship = ref('');
 const minMatchScore = ref('0');
 const publishedWithinDays = ref('');
 const includeExpired = ref(false);
+const usePreferences = ref(true);
 const sort = ref('match_score');
 
 function buildFilters(targetPage: number): JobFilters {
@@ -45,6 +46,7 @@ function buildFilters(targetPage: number): JobFilters {
     const min = Number.parseInt(minMatchScore.value || '0', 10);
     if (Number.isFinite(min) && min > 0) f.min_match_score = min;
     if (includeExpired.value) f.include_expired = true;
+    if (usePreferences.value) f.use_preferences = true;
     return f;
 }
 
@@ -54,7 +56,7 @@ async function load(): Promise<void> {
     try {
         const [rec, apps] = await Promise.all([
             listRecommendedJobs(buildFilters(page.value)),
-            listApplications({ per_page: 100 }).catch(() => ({ data: [] as Array<{ job_listing_id: number }>, last_page: 1, total: 0, current_page: 1 })),
+            listApplications({ per_page: 50 }).catch(() => ({ data: [] as Array<{ job_listing_id: number }>, last_page: 1, total: 0, current_page: 1 })),
         ]);
         rows.value = rec.data ?? [];
         page.value = rec.current_page ?? 1;
@@ -279,6 +281,10 @@ onMounted(load);
                     <option value="30">Last 30 days</option>
                     <option value="90">Last 90 days</option>
                 </select>
+                <label class="flex items-center gap-2 text-sm text-slate-700">
+                    <input v-model="usePreferences" type="checkbox" class="rounded border-slate-300" />
+                    Use my saved job preferences
+                </label>
                 <label class="flex items-center gap-2 text-sm text-slate-700">
                     <input v-model="includeExpired" type="checkbox" class="rounded border-slate-300" />
                     Include expired / past-deadline listings

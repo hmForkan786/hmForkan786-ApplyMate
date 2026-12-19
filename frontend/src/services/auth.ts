@@ -1,8 +1,7 @@
 import axios from 'axios';
 import api from './api';
+import { API_ROOT } from '@/config/api';
 import type { AuthResponse, User } from '@/types/auth';
-
-const API_ROOT = (import.meta.env.VITE_API_URL as string | undefined) ?? '';
 
 /**
  * Fetch the CSRF cookie required for stateful (session) POST requests.

@@ -107,6 +107,37 @@ class SourceAnalyzerTest extends TestCase
         $this->assertSame('Software Developer', $extracted[0]['title']);
     }
 
+    public function test_extraction_is_scoped_per_job_card(): void
+    {
+        $html = '<div class="jobs-list">'
+            . '<div class="job-card"><h2 class="job-title">First Job</h2><span class="company">Acme</span>'
+            . '<p class="description">First description</p><a class="job-link" href="/jobs/1">View job</a></div>'
+            . '<div class="job-card"><h2 class="job-title">Second Job</h2><span class="company">Beta</span>'
+            . '<p class="description">Second description</p><a class="job-link" href="/jobs/2">View job</a></div>'
+            . '</div>';
+        $spec = [
+            'version' => '1.0',
+            'integration_method' => 'APPROVED_HTML',
+            'selectors' => [
+                'listing_container' => 'div.job-card',
+                'job_link' => 'a.job-link',
+                'title' => 'h2.job-title',
+                'company' => 'span.company',
+                'description' => 'p.description',
+            ],
+            'pagination' => ['pattern' => 'https://example.com/jobs?page={page}'],
+            'signals' => ['json_ld' => false, 'rss_hint' => '', 'api_hint' => ''],
+        ];
+
+        $items = app(SourceAdapterSpecValidator::class)->extractItems($spec, $html);
+
+        $this->assertCount(2, $items);
+        $this->assertSame('First Job', $items[0]['title']);
+        $this->assertSame('Acme', $items[0]['company_name']);
+        $this->assertSame('Second Job', $items[1]['title']);
+        $this->assertSame('Beta', $items[1]['company_name']);
+    }
+
     public function test_adapter_spec_rejects_code_and_unsafe_urls(): void
     {
         $validator = app(SourceAdapterSpecValidator::class);

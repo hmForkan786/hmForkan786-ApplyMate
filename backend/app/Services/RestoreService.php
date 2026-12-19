@@ -24,7 +24,10 @@ class RestoreService
         $backup = app(BackupService::class);
         $verification = $backup->verifyBackup($archivePath, $password);
         if (! ($verification['verified'] ?? false)) {
-            throw new \RuntimeException('Restore blocked: backup verification failed (' . (string) ($verification['error'] ?? 'unknown') . ').');
+            $error = (string) ($verification['error'] ?? 'unknown');
+            throw new \RuntimeException($error === 'encryption_password_required'
+                ? 'Restore blocked: this backup is encrypted — enter the backup password, then try again.'
+                : 'Restore blocked: backup verification failed (' . $error . ').');
         }
 
         $manifest = $verification['manifest'];
@@ -156,7 +159,7 @@ class RestoreService
     {
         $directory = storage_path('app/restore-reports');
         File::ensureDirectoryExists($directory);
-        $id = (string) ($report['backup_id'] ?? 'unknown');
+        $id = preg_replace('/[^A-Za-z0-9-]/', '', (string) ($report['backup_id'] ?? 'unknown')) ?: 'unknown';
         $path = $directory . DIRECTORY_SEPARATOR . 'restore-' . $id . '-' . date('YmdHis') . '.json';
         File::put($path, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
     }
@@ -175,6 +178,13 @@ class RestoreService
                 throw new \RuntimeException('Unsafe backup archive: ' . $unsafe);
             }
 
+            $maxBytes = max(1, (int) config('backup.max_uncompressed_bytes', 4294967296));
+            $oversized = $backup->assertArchiveExpansionWithinLimit($zip, $maxBytes);
+            if ($oversized !== null) {
+                throw new \RuntimeException('Unsafe backup archive: ' . $oversized);
+            }
+
+            $budget = $maxBytes;
             for ($index = 0; $index < $zip->numFiles; $index++) {
                 $name = $zip->getNameIndex($index);
                 if ($name === false) {
@@ -197,7 +207,7 @@ class RestoreService
                     fclose($input);
                     throw new \RuntimeException('Unable to write restore file: ' . $name);
                 }
-                stream_copy_to_stream($input, $output);
+                $budget -= $backup->copyStreamWithLimit($input, $output, $budget);
                 fclose($input);
                 fclose($output);
             }

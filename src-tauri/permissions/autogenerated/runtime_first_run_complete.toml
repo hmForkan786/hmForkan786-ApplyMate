@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-runtime-first-run-complete"
+description = "Enables the runtime_first_run_complete command without any pre-configured scope."
+commands.allow = ["runtime_first_run_complete"]
+
+[[permission]]
+identifier = "deny-runtime-first-run-complete"
+description = "Denies the runtime_first_run_complete command without any pre-configured scope."
+commands.deny = ["runtime_first_run_complete"]

@@ -47,6 +47,18 @@ export async function updateApplicationStatus(id: number, status: ApplicationSta
     return data.application;
 }
 
+export async function exportApplicationDocument(
+    id: number,
+    kind: 'cover-letter' | 'resume',
+    format: 'pdf' | 'docx',
+): Promise<Blob> {
+    const path = kind === 'cover-letter'
+        ? `/applications/${id}/export/cover-letter/${format}`
+        : `/applications/${id}/export/resume/${format}`;
+    const { data } = await api.get<Blob>(path, { responseType: 'blob' });
+    return data;
+}
+
 // Interview preparation
 export async function fetchInterviewPrep(id: number): Promise<any> {
     const { data } = await api.get(`/applications/${id}/interview-preparation`);

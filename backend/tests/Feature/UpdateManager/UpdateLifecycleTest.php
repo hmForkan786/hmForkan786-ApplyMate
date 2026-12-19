@@ -164,6 +164,30 @@ class UpdateLifecycleTest extends TestCase
         $this->assertSame('size_mismatch', app(UpdateService::class)->verifyPackage($package, $badSize)['reason']);
     }
 
+    public function test_unsigned_manifest_is_rejected_when_trust_key_is_configured(): void
+    {
+        // setUp provisions a verification key while signature.required is
+        // false: trust material alone must enforce signatures.
+        [$package, $manifest] = $this->makePackage('1.1.0', 'new-app');
+
+        $result = app(UpdateService::class)->verifyPackage($package, $manifest);
+
+        $this->assertFalse($result['verified']);
+        $this->assertSame('signature_missing', $result['reason']);
+    }
+
+    public function test_archive_expansion_limit_is_enforced(): void
+    {
+        config(['updates.max_uncompressed_bytes' => 64]);
+
+        [$package, $manifest] = $this->makePackage('1.1.0', str_repeat('a', 4096));
+
+        $result = app(UpdateService::class)->verifyPackage($package, $manifest);
+
+        $this->assertFalse($result['verified']);
+        $this->assertSame('unsafe_archive', $result['reason']);
+    }
+
     public function test_insecure_http_release_source_is_rejected(): void
     {
         $manifest = $this->sign([

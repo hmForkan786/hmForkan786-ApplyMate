@@ -8,6 +8,7 @@ use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rules\Password;
 
 use function Laravel\Prompts\password;
 use function Laravel\Prompts\text;
@@ -66,7 +67,16 @@ class CreateAdminUser extends Command
             $pwd = (string) password(
                 label: 'Admin password',
                 required: 'Password is required.',
-                validate: fn (string $value) => strlen($value) < 8 ? 'Password must be at least 8 characters.' : null,
+                validate: function (string $value): ?string {
+                    $v = Validator::make(
+                        ['password' => $value],
+                        ['password' => ['required', 'string', Password::defaults()]],
+                    );
+
+                    return $v->fails()
+                        ? ($v->errors()->first('password') ?: 'Password does not meet the policy.')
+                        : null;
+                },
             );
             $confirmRequired = true;
         }
@@ -94,7 +104,7 @@ class CreateAdminUser extends Command
             [
                 'name' => ['required', 'string', 'max:255'],
                 'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-                'password' => ['required', 'string', 'min:8'],
+                'password' => ['required', 'string', Password::defaults()],
             ]
         );
         if ($validator->fails()) {
@@ -116,8 +126,9 @@ class CreateAdminUser extends Command
             'name' => $name,
             'email' => $email,
             'password' => Hash::make($pwd),
-            'is_admin' => true,
         ]);
+        // Privileged account state is intentionally not mass-assignable.
+        $user->forceFill(['is_admin' => true])->save();
 
         $role = Role::where('name', $roleName)->first();
         if ($role) {

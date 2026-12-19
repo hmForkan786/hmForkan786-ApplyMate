@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import ApplyMateIcon from '@/components/branding/ApplyMateIcon.vue';
 import api from '@/services/api';
-import { ref, onMounted } from 'vue';
+import { APP_VERSION } from '@/config/app';
+import { computed, ref, onMounted, onUnmounted } from 'vue';
 
 defineEmits<{ navigate: [] }>();
 
@@ -47,6 +49,12 @@ async function markRead(n: any): Promise<void> {
     }
 }
 
+function openAlertJob(n: any): void {
+    const query: Record<string, string> = { q: String(n.job_listing?.title ?? '') };
+    showDropdown.value = false;
+    router.push({ name: 'jobs', query });
+}
+
 async function markAllRead(): Promise<void> {
     try {
         await api.post('/notifications/read-all');
@@ -57,7 +65,21 @@ async function markAllRead(): Promise<void> {
     }
 }
 
-onMounted(loadUnread);
+const NOTIFICATIONS_UPDATED_EVENT = 'applymate:notifications-updated';
+
+async function handleNotificationsUpdated(): Promise<void> {
+    await loadUnread();
+    if (showDropdown.value) await loadNotifications();
+}
+
+onMounted(() => {
+    void loadUnread();
+    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, handleNotificationsUpdated);
+});
+
+onUnmounted(() => {
+    window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, handleNotificationsUpdated);
+});
 
 const initial = (): string => auth.user?.name?.trim().charAt(0).toUpperCase() ?? '?';
 
@@ -71,22 +93,40 @@ interface NavLink {
     to: string;
     label: string;
     icon: string;
+    adminOnly?: boolean;
+    permission?: string;
 }
 
 const links: NavLink[] = [
     { to: '/', label: 'Dashboard', icon: 'home' },
     { to: '/jobs', label: 'Discover Jobs', icon: 'search' },
     { to: '/saved-searches', label: 'Saved Searches', icon: 'search' },
+    { to: '/saved-jobs', label: 'Saved Jobs', icon: 'bookmark' },
     { to: '/analytics', label: 'Analytics', icon: 'search' },
     { to: '/recommended', label: 'Recommended', icon: 'search' },
     { to: '/applications', label: 'Applications', icon: 'briefcase' },
+    { to: '/notifications', label: 'Notification Inbox', icon: 'bell' },
     { to: '/profile', label: 'My Profile', icon: 'user' },
     { to: '/settings', label: 'Settings', icon: 'cog' },
     { to: '/preferences', label: 'Job Preferences', icon: 'search' },
-    { to: '/ai-settings', label: 'AI Settings', icon: 'cog' },
-    { to: '/job-sources', label: 'Job Sources', icon: 'cog' },
+    { to: '/admin', label: 'Admin Dashboard', icon: 'cog', adminOnly: true, permission: 'dashboard.admin.view' },
+    { to: '/admin/users', label: 'User Management', icon: 'user', adminOnly: true, permission: 'users.view' },
+    { to: '/admin/roles', label: 'Roles & Permissions', icon: 'cog', adminOnly: true, permission: 'roles.view' },
+    { to: '/ai-settings', label: 'AI Settings', icon: 'cog', adminOnly: true, permission: 'ai.settings.view' },
+    { to: '/job-source-library', label: 'Source Library', icon: 'search' },
+    { to: '/job-sources', label: 'Job Sources', icon: 'cog', adminOnly: true, permission: 'job-sources.view' },
     { to: '/browser-automation', label: 'Browser Auto', icon: 'search' },
+    { to: '/email', label: 'Employer Emails', icon: 'mail' },
+    { to: '/backup', label: 'Backup & Restore', icon: 'cog', adminOnly: true, permission: 'backups.view' },
+    { to: '/updates', label: 'Update Manager', icon: 'cog', adminOnly: true, permission: 'system.updates.manage' },
+    { to: '/admin/audit-logs', label: 'Audit Logs', icon: 'search', adminOnly: true },
+    { to: '/admin/system-settings', label: 'System Settings', icon: 'cog', adminOnly: true },
 ];
+
+const visibleLinks = computed(() => links.filter((link) =>
+    (!link.adminOnly || auth.isAdmin)
+    && (!link.permission || auth.hasPermission(link.permission)),
+));
 
 const icons: Record<string, string[]> = {
     home: ['M3 11.5 12 3.75l9 7.75', 'M5.5 10.5V20.25h13V10.5'],
@@ -94,14 +134,34 @@ const icons: Record<string, string[]> = {
     briefcase: ['M3.75 9.75h16.5v10.5H3.75z', 'M8.25 9.75v-3a1.5 1.5 0 0 1 1.5-1.5h4.5a1.5 1.5 0 0 1 1.5 1.5v3', 'M3.75 14.25h16.5'],
     user: ['M12 14a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z', 'M3.5 21a8.5 8.5 0 0 1 17 0'],
     cog: ['M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M12 2.25v2.5m0 14.5v2.5m9.75-9.75h-2.5m-14.5 0h-2.5m16.54-6.54-1.77 1.77M6.98 17.02l-1.77 1.77m13.58 0-1.77-1.77M6.98 6.98 5.21 5.21'],
+    mail: ['M3.75 6.75h16.5v10.5H3.75z', 'm4.5 7.5 7.5 5.25 7.5-5.25'],
+    bookmark: ['M6.75 4.5h10.5v16.5L12 17.25 6.75 21V4.5Z'],
+    bell: ['M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0'],
 };
 
 
-const isActive = (link: NavLink): boolean => route.path === link.to;
+/**
+ * A link is active for its own page and for nested pages below it
+ * (e.g. /jobs/:id keeps "Discover Jobs" highlighted). Only the most
+ * specific matching link wins, so /admin/users highlights
+ * "User Management" and not "Admin Dashboard" as well.
+ */
+const isActive = (link: NavLink): boolean => {
+    const path = route.path;
+    const matches = (candidate: string): boolean =>
+        candidate === '/'
+            ? path === '/'
+            : path === candidate || path.startsWith(candidate + '/');
+    if (!matches(link.to)) return false;
+
+    return !visibleLinks.value.some((other) =>
+        other.to !== link.to && matches(other.to) && other.to.length > link.to.length,
+    );
+};
 
 async function signOut(): Promise<void> {
     try {
-        await (await import('@/services/auth')).logout();
+        await auth.logout();
     } finally {
         await router.push({ name: 'login' });
     }
@@ -110,11 +170,11 @@ async function signOut(): Promise<void> {
 
 <template>
     <div class="flex h-full flex-col">
-        <div class="flex items-center justify-between px-6 py-5">
+        <div class="flex shrink-0 items-center justify-between px-6 py-5">
             <div class="flex items-center gap-3">
-                <span class="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500 text-sm font-bold text-slate-900" aria-hidden="true">AM</span>
+                <ApplyMateIcon :size="36" />
                 <div>
-                    <p class="text-sm font-semibold text-white">ApplyMate</p>
+                    <p class="text-sm font-semibold text-white">Apply<span class="text-[#12D9F4]">Mate</span></p>
                     <p class="text-xs text-slate-400">Your Personal AI Job Assistant</p>
                 </div>
             </div>
@@ -123,13 +183,18 @@ async function signOut(): Promise<void> {
             </button>
         </div>
 
-        <nav class="mt-4 flex-1 space-y-1 px-3" aria-label="Main navigation">
+        <nav
+            class="sidebar-scroll mt-4 min-h-0 flex-1 space-y-1 overflow-y-auto px-3"
+            aria-label="Main navigation"
+            tabindex="0"
+        >
             <router-link
-                v-for="link in links"
+                v-for="link in visibleLinks"
                 :key="link.to"
                 :to="link.to"
                 class="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
                 :class="{ 'bg-slate-800 text-white': isActive(link) }"
+                :aria-current="isActive(link) ? 'page' : undefined"
                 @click="$emit('navigate')"
             >
                 <svg class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
@@ -140,7 +205,7 @@ async function signOut(): Promise<void> {
         </nav>
 
         <!-- Notifications -->
-        <div class="border-t border-slate-800 px-6 py-3">
+        <div class="shrink-0 border-t border-slate-800 px-6 py-3">
             <button type="button" class="relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white" @click="toggleDropdown">
                 <svg class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0" />
@@ -149,16 +214,26 @@ async function signOut(): Promise<void> {
                 <span v-if="unread > 0" class="ml-auto rounded-full bg-red-500 px-2 py-0.5 text-xs font-semibold text-white">{{ unread }}</span>
             </button>
             <div v-if="showDropdown" class="mt-2 max-h-64 overflow-y-auto rounded-lg bg-slate-800 p-2">
-                <button type="button" class="mb-2 w-full text-right text-xs text-slate-400 hover:text-white" @click="markAllRead">Mark all read</button>
+                <div class="mb-2 flex items-center justify-between gap-2">
+                    <button type="button" class="text-xs text-slate-400 hover:text-white" @click="markAllRead">Mark all read</button>
+                    <router-link
+                        to="/notifications"
+                        class="text-xs font-medium text-emerald-400 hover:text-emerald-300"
+                        @click="showDropdown = false; $emit('navigate')"
+                    >
+                        Open inbox
+                    </router-link>
+                </div>
                 <div v-for="n in notifications" :key="n.id" class="mb-2 rounded bg-slate-700 p-2 text-xs text-slate-200">
                     <p class="font-medium text-white">{{ n.title }}</p>
                     <p class="mt-0.5 text-slate-300">{{ n.message }}</p>
+                    <button v-if="n.job_listing_id" type="button" class="mt-1 mr-3 text-emerald-400 hover:text-emerald-300" @click="openAlertJob(n)">Open matching job</button>
                     <button type="button" class="mt-1 text-emerald-400 hover:text-emerald-300" @click="markRead(n)">Mark read</button>
                 </div>
                 <p v-if="notifications.length === 0" class="text-xs text-slate-400">No notifications.</p>
             </div>
         </div>
-        <div class="border-t border-slate-800 px-6 py-4">
+        <div class="shrink-0 border-t border-slate-800 px-6 py-4">
             <div class="flex items-center justify-between gap-3">
                 <div class="flex min-w-0 items-center gap-3">
                     <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-700 text-xs font-semibold text-white" aria-hidden="true">
@@ -175,7 +250,35 @@ async function signOut(): Promise<void> {
                     </svg>
                 </button>
             </div>
-            <p class="mt-3 text-xs text-slate-500">ApplyMate &middot; v1.0.0</p>
+            <p class="mt-3 text-xs text-slate-500">ApplyMate &middot; v{{ APP_VERSION }}</p>
         </div>
     </div>
 </template>
+
+<style scoped>
+/* Native scrolling only. min-h-0 is applied by Tailwind on the nav element so
+   the flex child can shrink below its content height; overflow-y:auto then
+   gives the menu its own scrollbar while the header and footer stay fixed. */
+.sidebar-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: #475569 #0f172a; /* slate-700 thumb on slate-900 track */
+    overscroll-behavior: contain;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+    width: 6px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-track {
+    background: #0f172a;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb {
+    background: #475569;
+    border-radius: 9999px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+    background: #64748b;
+}
+</style>

@@ -9,7 +9,6 @@ use App\Models\SourceAdapterVersion;
 use App\Models\SourceIntegration;
 use App\Models\SourceSyncRun;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 
 /** Bounded, locked synchronization with immutable provenance records. */
 class SourceSyncService
@@ -18,6 +17,8 @@ class SourceSyncService
         private SourceNormalizationService $normalizer,
         private SourceHealthService $health,
         private SourceAdapterSpecValidator $specValidator,
+        private SourceValidationService $validation,
+        private SourceBrowserFetchService $browserFetch,
     ) {}
 
     /** @return array<string, mixed> */
@@ -49,8 +50,25 @@ class SourceSyncService
             if (! ($check['ok'] ?? false)) {
                 throw new \RuntimeException('test_connection_failed');
             }
-            $response = Http::timeout(15)->get($url);
-            $body = (string) $response->body();
+            $checked = $this->validation->validate($url);
+            if (! ($checked['ok'] ?? false)) {
+                throw new \RuntimeException('unsafe_source_url:' . ($checked['reason'] ?? 'unknown'));
+            }
+            if (! empty($spec['fetch_via_browser'])) {
+                // JavaScript-rendered listing: render in the local Playwright
+                // worker (it re-applies its own SSRF guard per request).
+                $rendered = $this->browserFetch->fetch((string) ($checked['final_url'] ?? $url));
+                if (! ($rendered['ok'] ?? false)) {
+                    throw new \RuntimeException('browser_fetch_failed:' . ($rendered['reason'] ?? 'unknown'));
+                }
+                $body = (string) $rendered['html'];
+            } else {
+                $document = $this->validation->fetchPinned((string) ($checked['final_url'] ?? $url));
+                if (! ($document['ok'] ?? false)) {
+                    throw new \RuntimeException('fetch_failed:' . ($document['reason'] ?? 'unknown'));
+                }
+                $body = (string) $document['response']->body();
+            }
             if (strlen($body) > 5242880) {
                 throw new \RuntimeException('body_too_large');
             }

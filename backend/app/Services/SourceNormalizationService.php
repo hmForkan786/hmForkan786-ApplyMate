@@ -19,6 +19,12 @@ class SourceNormalizationService
         $normalized = $this->normalizer->normalize($item);
         if ($source !== null) {
             $normalized['job_source_id'] = $source->id;
+            // Listing pages often omit the employer on each card. Attribute
+            // such items to the source site instead of leaving company empty,
+            // which the required-field gate would otherwise reject.
+            if (trim((string) ($normalized['company_name'] ?? '')) === '') {
+                $normalized['company_name'] = (string) (parse_url((string) ($source->canonical_url ?? ''), PHP_URL_HOST) ?: '');
+            }
         }
         $normalized['content_hash'] = $this->dedup->contentHash($normalized);
 

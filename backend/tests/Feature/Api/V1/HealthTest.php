@@ -17,7 +17,7 @@ class HealthTest extends TestCase
             ->assertJson([
                 'success' => true,
                 'app' => 'ApplyMate',
-                'version' => '1.0.0',
+                'version' => '1.0.1',
                 'status' => 'healthy',
             ])
             ->assertJsonStructure([

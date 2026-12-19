@@ -198,6 +198,9 @@ class JobImportTest extends TestCase
     {
         $this->assertFalse(\App\Services\JobImport\UrlSafety::isSafe('http://127.0.0.1/foo'));
         $this->assertFalse(\App\Services\JobImport\UrlSafety::isSafe('http://localhost/foo'));
+        $this->assertFalse(\App\Services\JobImport\UrlSafety::isSafe('http://100.64.0.1/foo'));
+        $this->assertFalse(\App\Services\JobImport\UrlSafety::isSafe('http://[::ffff:127.0.0.1]/foo'));
+        $this->assertFalse(\App\Services\JobImport\UrlSafety::isSafe('http://user:pass@example.com/foo'));
         $this->assertFalse(\App\Services\JobImport\UrlSafety::isSafe('ftp://example.com/foo'));
         $this->assertTrue(\App\Services\JobImport\UrlSafety::isSafe('https://example.com/foo'));
     }

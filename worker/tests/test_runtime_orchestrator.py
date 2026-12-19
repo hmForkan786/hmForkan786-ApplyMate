@@ -172,9 +172,11 @@ class StartupOrderTests(unittest.TestCase):
              mock.patch.object(self.orchestrator, "migrate_if_required"), \
              mock.patch.object(self.orchestrator, "start_mariadb", side_effect=fake("mariadb", lambda *a: 1)), \
              mock.patch.object(self.orchestrator, "start_laravel", side_effect=fake("laravel", lambda *a: 2)), \
-             mock.patch.object(self.orchestrator, "start_worker", side_effect=fake("worker", lambda *a: 3)):
+             mock.patch.object(self.orchestrator, "start_worker", side_effect=fake("worker", lambda *a: 3)), \
+             mock.patch.object(self.orchestrator, "start_queue_worker", side_effect=fake("queue", lambda *a: 4)), \
+             mock.patch.object(self.orchestrator, "start_scheduler", side_effect=fake("scheduler", lambda *a: 5)):
             self.assertEqual(self.orchestrator.start(skip_frontend=False), 0)
-        self.assertEqual(self.calls, ["helper", "mariadb", "laravel", "worker"])
+        self.assertEqual(self.calls, ["helper", "mariadb", "laravel", "worker", "queue", "scheduler"])
 
     def test_frontend_readiness_is_reported_after_all_components(self):
         self._install_paths()
@@ -185,7 +187,9 @@ class StartupOrderTests(unittest.TestCase):
              mock.patch.object(self.orchestrator, "migrate_if_required"), \
              mock.patch.object(self.orchestrator, "start_mariadb", return_value=1), \
              mock.patch.object(self.orchestrator, "start_laravel", return_value=2), \
-             mock.patch.object(self.orchestrator, "start_worker", return_value=3):
+             mock.patch.object(self.orchestrator, "start_worker", return_value=3), \
+             mock.patch.object(self.orchestrator, "start_queue_worker", return_value=4), \
+             mock.patch.object(self.orchestrator, "start_scheduler", return_value=5):
             self.orchestrator.start()
         frontend = self.orchestrator.status.components["frontend"]
         self.assertEqual(frontend["state"], ro.RUNNING)
@@ -202,6 +206,8 @@ class StartupOrderTests(unittest.TestCase):
              mock.patch.object(self.orchestrator, "start_worker") as worker:
             self.assertEqual(self.orchestrator.start(), 2)
         worker.assert_not_called()
+        queue = self.orchestrator.status.components["queue_worker"]
+        self.assertEqual(queue["state"], ro.FAILED)
         components = self.orchestrator.status.components
         self.assertEqual(components["laravel_api"]["state"], ro.FAILED)
         self.assertEqual(components["python_worker"]["state"], ro.FAILED)
@@ -249,6 +255,175 @@ class StartupOrderTests(unittest.TestCase):
             self.assertEqual(self.orchestrator.ensure_identity(self.orchestrator.paths()),
                              "0123456789abcdef")
         rerun.assert_not_called()
+
+
+class PhpExtensionArgsTests(unittest.TestCase):
+    def test_helper_returns_extension_dir_and_required_dlls(self):
+        php = Path(r"C:\ApplyMate\runtime\php\php.exe")
+        args = ro.php_extension_args(php)
+        self.assertEqual(args[:2], ["-d", "extension_dir=" + str(php.parent / "ext")])
+        for name in ro.PHP_EXTERNAL_EXTENSIONS:
+            self.assertIn(f"extension={name}", args)
+        self.assertEqual(len(args), 2 + 2 * len(ro.PHP_EXTERNAL_EXTENSIONS))
+
+    def test_laravel_args_raise_upload_limits_for_source_import(self):
+        php = Path(r"C:\ApplyMate\runtime\php\php.exe")
+        args = ro.php_laravel_args(php)
+        self.assertEqual(args[:2], ["-d", "opcache.enable_cli=0"])
+        for key, value in [
+            ("upload_max_filesize", "10M"),
+            ("post_max_size", "12M"),
+            ("memory_limit", "256M"),
+            ("max_execution_time", "120"),
+            ("max_input_time", "120"),
+        ]:
+            self.assertIn(f"{key}={value}", args)
+
+
+class LaravelLaunchTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.orchestrator = make_orchestrator(self.root)
+        self.orchestrator.pids["mariadb_port"] = 3313
+        self.paths = self.orchestrator.paths()
+        self.paths["backend"].mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_launch_enables_required_php_extensions(self):
+        with mock.patch.object(self.orchestrator, "owned", return_value=None), \
+             mock.patch.object(ro, "select_port", return_value=8080), \
+             mock.patch.object(ro.subprocess, "Popen", return_value=FakeProcess()) as popen, \
+             mock.patch.object(ro, "process_start_time", return_value=777000), \
+             mock.patch.object(ro, "wait_http", return_value=True):
+            self.orchestrator.start_laravel(self.paths)
+        args = popen.call_args[0][0]
+        self.assertEqual(args[0], str(self.paths["php"]))
+        self.assertIn("extension_dir=" + str(self.paths["php"].parent / "ext"), args)
+        for name in ro.PHP_EXTERNAL_EXTENSIONS:
+            self.assertIn(f"extension={name}", args)
+            self.assertLess(args.index(f"extension={name}"), args.index("-S"))
+        for key_value in ("upload_max_filesize=10M", "post_max_size=12M"):
+            self.assertIn(key_value, args)
+            self.assertLess(args.index(key_value), args.index("-S"))
+        self.assertEqual(args[args.index("-S") + 1], "127.0.0.1:8080")
+
+
+class StatusMergeTests(unittest.TestCase):
+    def test_partial_update_preserves_other_components(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "startup-status.json"
+            first = ro.Status(path)
+            first.set("laravel_api", ro.RUNNING, "healthy on 127.0.0.1:8080")
+            first.set("mariadb", ro.RUNNING, "10.11.20-MariaDB on 127.0.0.1:3313")
+
+            second = ro.Status(path)
+            second.set("queue_worker", ro.RUNNING, "artisan queue:work")
+
+            merged = ro.Status(path).components
+            self.assertEqual(merged["queue_worker"]["state"], ro.RUNNING)
+            self.assertEqual(merged["laravel_api"], {"state": ro.RUNNING, "message": "healthy on 127.0.0.1:8080"})
+            self.assertEqual(merged["mariadb"]["state"], ro.RUNNING)
+            self.assertEqual(merged["scheduler"]["state"], ro.WAITING)
+
+
+class QueueAndSchedulerLaunchTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.orchestrator = make_orchestrator(self.root)
+        self.orchestrator.pids["mariadb_port"] = 3313
+        self.paths = self.orchestrator.paths()
+        self.paths["backend"].mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def _launch(self, method):
+        with mock.patch.object(self.orchestrator, "owned", return_value=None), \
+             mock.patch.object(ro.subprocess, "Popen", return_value=FakeProcess()) as popen, \
+             mock.patch.object(ro, "process_start_time", return_value=777000), \
+             mock.patch.object(self.orchestrator, "wait_child_stable", return_value=True):
+            method(self.paths)
+        return popen
+
+    def test_queue_worker_runs_artisan_queue_work_with_laravel_environment(self):
+        popen = self._launch(self.orchestrator.start_queue_worker)
+        args = popen.call_args[0][0]
+        self.assertEqual(args[0], str(self.paths["php"]))
+        self.assertIn("artisan", args)
+        self.assertIn("queue:work", args)
+        self.assertIn("database", args)
+        self.assertIn("upload_max_filesize=10M", args)
+        self.assertIn("post_max_size=12M", args)
+        env = popen.call_args[1]["env"]
+        self.assertEqual(env["DB_DATABASE"], "applymate")
+        self.assertEqual(env["DB_PORT"], "3313")
+        self.assertEqual(env["APPLYMATE_INSTALL_ROOT"], str(self.orchestrator.install_root))
+        self.assertEqual(popen.call_args[1]["cwd"], str(self.paths["backend"]))
+        self.assertEqual(self.orchestrator.status.components["queue_worker"]["state"], ro.RUNNING)
+
+    def test_scheduler_runs_schedule_work(self):
+        popen = self._launch(self.orchestrator.start_scheduler)
+        args = popen.call_args[0][0]
+        self.assertIn("artisan", args)
+        self.assertIn("schedule:work", args)
+        self.assertEqual(self.orchestrator.status.components["scheduler"]["state"], ro.RUNNING)
+
+    def test_unstable_queue_worker_is_terminated_and_fails(self):
+        with mock.patch.object(self.orchestrator, "owned", return_value=None), \
+             mock.patch.object(ro.subprocess, "Popen", return_value=FakeProcess()), \
+             mock.patch.object(ro, "process_start_time", return_value=777000), \
+             mock.patch.object(self.orchestrator, "wait_child_stable", return_value=False), \
+             mock.patch.object(self.orchestrator, "terminate_owned", return_value=True) as terminate:
+            with self.assertRaises(ro.StartupError):
+                self.orchestrator.start_queue_worker(self.paths)
+        terminate.assert_called_once()
+
+
+class LaravelMigrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.orchestrator = make_orchestrator(self.root)
+        self.orchestrator.pids["mariadb_port"] = 3313
+        self.paths = self.orchestrator.paths()
+        self.paths["backend"].mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_migration_enables_required_php_extensions(self):
+        check = mock.Mock(returncode=0, stdout="0\n")
+        completed = mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch.object(ro, "query_mariadb", return_value=check), \
+             mock.patch.object(ro.subprocess, "run", return_value=completed) as run:
+            self.assertTrue(self.orchestrator.migrate_if_required(self.paths))
+        args = run.call_args[0][0]
+        self.assertEqual(args[0], str(self.paths["php"]))
+        self.assertIn("extension_dir=" + str(self.paths["php"].parent / "ext"), args)
+        for name in ro.PHP_EXTERNAL_EXTENSIONS:
+            self.assertIn(f"extension={name}", args)
+            self.assertLess(args.index(f"extension={name}"), args.index("artisan"))
+        for key_value in ("upload_max_filesize=10M", "post_max_size=12M"):
+            self.assertIn(key_value, args)
+            self.assertLess(args.index(key_value), args.index("artisan"))
+        self.assertEqual(run.call_args[1]["cwd"], str(self.paths["backend"]))
+
+    def test_migration_runs_on_existing_database_too(self):
+        # Regression: an existing database (migrations table present) must
+        # still receive pending migrations, or new code queries columns
+        # that do not exist yet (e.g. soft-delete deleted_at).
+        check = mock.Mock(returncode=0, stdout="1\n")
+        completed = mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch.object(ro, "query_mariadb", return_value=check), \
+             mock.patch.object(ro.subprocess, "run", return_value=completed) as run:
+            self.assertTrue(self.orchestrator.migrate_if_required(self.paths))
+        args = run.call_args[0][0]
+        self.assertIn("artisan", args)
+        self.assertIn("migrate", args)
 
 
 class MariaDbStartupTests(unittest.TestCase):

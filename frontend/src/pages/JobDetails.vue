@@ -28,11 +28,12 @@ import {
     generateFollowUp,
     saveFollowUp,
 } from '@/services/application';
-import { listResumes } from '@/services/profile';
+import { fetchAnalysisHistory, listResumes } from '@/services/profile';
 import type { Job, JobDetailResponse, ReadinessAssessment } from '@/types/job';
 import type { Resume } from '@/types/profile';
 import type { StoredEligibilityAssessment } from '@/types/eligibility';
 import type { Application, ExecutionState } from '@/types/application';
+import { safeExternalUrl } from '@/utils/url';
 
 const route = useRoute();
 const router = useRouter();
@@ -152,8 +153,15 @@ const evidencePresence = ref<'unknown' | 'present' | 'absent' | 'error'>('unknow
 
 const resumes = ref<Resume[]>([]);
 const resumesLoading = ref(false);
+const resumesLoadError = ref('');
+const analyzedResumeIds = ref<Set<number>>(new Set());
+const evidenceResumeId = ref<number | null>(null);
 const creatingEvidence = ref(false);
 const createEvidenceError = ref('');
+
+const analyzedResumes = computed<Resume[]>(() =>
+    resumes.value.filter((resume) => analyzedResumeIds.value.has(resume.id)),
+);
 
 const job = computed<Job | null>(() => detail!.value?.job ?? null);
 
@@ -805,27 +813,48 @@ async function reviewEvidence(): Promise<void> {
     }
 }
 
+interface AnalysisHistoryRow {
+    id: number;
+    resume_id: number;
+    status?: string | null;
+}
+
 async function loadResumes(): Promise<void> {
-    if (resumes.value.length > 0 || resumesLoading.value) return;
+    if (resumesLoading.value) return;
     resumesLoading.value = true;
+    resumesLoadError.value = '';
     try {
-        resumes.value = await listResumes();
+        const [allResumes, analyses] = await Promise.all([listResumes(), fetchAnalysisHistory()]);
+        resumes.value = Array.isArray(allResumes) ? allResumes : [];
+        const completedIds = new Set(
+            (analyses as AnalysisHistoryRow[])
+                .filter((analysis) => analysis && analysis.status === 'completed' && Number.isFinite(Number(analysis.resume_id)))
+                .map((analysis) => Number(analysis.resume_id)),
+        );
+        analyzedResumeIds.value = completedIds;
         if (selectedResumeId.value === null && resumes.value.length > 0) {
             selectedResumeId.value = resumes.value[0].id;
         }
+        if (evidenceResumeId.value === null || !completedIds.has(evidenceResumeId.value)) {
+            evidenceResumeId.value = resumes.value.find((resume) => completedIds.has(resume.id))?.id ?? null;
+        }
     } catch {
-        resumes.value = [];
+        resumesLoadError.value = 'Could not load your resumes right now. Check your connection and try again.';
     } finally {
         resumesLoading.value = false;
     }
 }
 
 async function createEvidence(): Promise<void> {
-    if (!job.value || !selectedResumeId.value || creatingEvidence.value) return;
+    if (!job.value || evidenceResumeId.value === null || creatingEvidence.value) return;
+    if (!analyzedResumes.value.some((resume) => resume.id === evidenceResumeId.value)) {
+        createEvidenceError.value = 'Choose one of your analyzed resumes.';
+        return;
+    }
     creatingEvidence.value = true;
     createEvidenceError.value = '';
     try {
-        evidence.value = await createEligibilityEvidence(job.value.id, selectedResumeId.value);
+        evidence.value = await createEligibilityEvidence(job.value.id, evidenceResumeId.value);
         evidencePresence.value = 'present';
     } catch (e: unknown) {
         createEvidenceError.value = errorMessage(e, 'Failed to create stored eligibility evidence.');
@@ -923,8 +952,8 @@ onMounted(() => {
                             {{ saving ? 'Saving…' : saved ? 'Saved' : 'Save' }}
                         </button>
                         <a
-                            v-if="detail!.apply_url"
-                            :href="detail!.apply_url"
+                            v-if="safeExternalUrl(detail!.apply_url)"
+                            :href="safeExternalUrl(detail!.apply_url) ?? undefined"
                             target="_blank"
                             rel="noopener noreferrer"
                             class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
@@ -1202,8 +1231,8 @@ onMounted(() => {
                     <div v-else-if="execution" class="mt-2 space-y-2 text-sm text-slate-700">
                         <p><span class="font-medium">Status:</span> {{ executionStatusLabel(execution.execution_status) }}</p>
                         <p class="text-xs text-slate-500">Internal execution tracking only. No external application is submitted automatically.</p>
-                        <p v-if="execution.apply_url" class="break-all text-xs">
-                            Apply URL: <a :href="execution.apply_url" target="_blank" rel="noopener noreferrer" class="text-emerald-700 underline">Open external application ↗</a>
+                        <p v-if="safeExternalUrl(execution.apply_url)" class="break-all text-xs">
+                            Apply URL: <a :href="safeExternalUrl(execution.apply_url) ?? undefined" target="_blank" rel="noopener noreferrer" class="text-emerald-700 underline">Open external application ↗</a>
                         </p>
                         <p v-if="execution.warnings?.length" class="text-xs text-amber-800">{{ execution.warnings.join(' ') }}</p>
                         <p v-if="execution.errors?.length" class="text-xs text-red-700">{{ execution.errors.join(' ') }}</p>
@@ -1484,12 +1513,27 @@ onMounted(() => {
 
                 <div class="mt-4 border-t border-slate-100 pt-4">
                     <p class="text-sm font-medium text-slate-900">Create stored evidence</p>
-                    <p class="mt-1 text-xs text-slate-500">Uses one of your resumes and its completed analysis. No evidence is created automatically by opening this page.</p>
-                    <div class="mt-3 flex flex-wrap items-end gap-2">
+                    <p class="mt-1 text-xs text-slate-500">Uses one of your analyzed resumes. No evidence is created automatically by opening this page.</p>
+
+                    <p v-if="resumesLoading" class="mt-3 flex items-center gap-2 text-sm text-slate-500" role="status">
+                        <span class="h-4 w-4 animate-spin rounded-full border-2 border-slate-200 border-t-emerald-500" aria-hidden="true" />
+                        Loading your resumes…
+                    </p>
+
+                    <div
+                        v-else-if="resumesLoadError"
+                        class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+                        role="alert"
+                    >
+                        {{ resumesLoadError }}
+                        <button type="button" class="ml-1 font-semibold underline" @click="loadResumes">Retry</button>
+                    </div>
+
+                    <div v-else-if="analyzedResumes.length > 0" class="mt-3 flex flex-wrap items-end gap-2">
                         <label class="block text-sm">
                             <span class="mb-1 block font-medium text-slate-700">Resume</span>
-                            <select v-model="selectedResumeId" class="rounded-lg border border-slate-300 px-3 py-2 text-sm">
-                                <option v-for="resume in resumes" :key="resume.id" :value="resume.id">
+                            <select v-model="evidenceResumeId" class="rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                                <option v-for="resume in analyzedResumes" :key="resume.id" :value="resume.id">
                                     {{ resume.original_name || `Resume #${resume.id}` }}
                                 </option>
                             </select>
@@ -1497,12 +1541,33 @@ onMounted(() => {
                         <button
                             type="button"
                             class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                            :disabled="creatingEvidence || selectedResumeId === null"
+                            :disabled="creatingEvidence || evidenceResumeId === null"
                             @click="createEvidence"
                         >
                             {{ creatingEvidence ? 'Creating…' : 'Create evidence' }}
                         </button>
                     </div>
+
+                    <div v-else class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                        <template v-if="resumes.length === 0">
+                            <p class="font-medium text-slate-800">No resume uploaded yet</p>
+                            <p class="mt-0.5">Upload a PDF or DOCX resume in My Profile, then analyze it. Stored evidence can only be created from a resume with a completed analysis.</p>
+                        </template>
+                        <template v-else>
+                            <p class="font-medium text-slate-800">No analyzed resume yet</p>
+                            <p class="mt-0.5">Your uploaded resume has not been analyzed yet. Run Resume Analysis in My Profile first, then come back here to create stored evidence.</p>
+                        </template>
+                        <router-link
+                            :to="{ name: 'profile' }"
+                            class="mt-2 inline-flex items-center gap-1 font-semibold text-emerald-700 hover:underline"
+                        >
+                            Go to My Profile
+                            <svg class="h-3 w-3" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M3.5 8.5 8.5 3.5M4.5 3.5h4v4" />
+                            </svg>
+                        </router-link>
+                    </div>
+
                     <p v-if="createEvidenceError" class="mt-2 text-sm text-red-700" role="alert">{{ createEvidenceError }}</p>
                 </div>
             </section>

@@ -1,0 +1,47 @@
+﻿
+Name                           Value                                                                                   
+----                           -----                                                                                   
+dest                           C:\xampp\htdocs\Laravel\ApplyMate\project-management\poc\runtime\ApplyMate-Runtime-POC  
+src                            C:\ApplyMate-Runtime-POC                                                                
+sizeOk                         False                                                                                   
+spotOk                         True                                                                                    
+countOk                        False                                                                                   
+status                         moved                                                                                   
+dest                           C:\xampp\htdocs\Laravel\ApplyMate\project-management\poc\runtime\ApplyMate-Runtime-POC2 
+src                            C:\ApplyMate-Runtime-POC2                                                               
+sizeOk                         True                                                                                    
+spotOk                         True                                                                                    
+countOk                        True                                                                                    
+status                         moved                                                                                   
+dest                           C:\xampp\htdocs\Laravel\ApplyMate\project-management\poc\runtime\ApplyMate-Runtime-POC3 
+src                            C:\ApplyMate-Runtime-POC3                                                               
+sizeOk                         True                                                                                    
+spotOk                         True                                                                                    
+countOk                        True                                                                                    
+status                         moved                                                                                   
+dest                           C:\xampp\htdocs\Laravel\ApplyMate\project-management\poc\runtime\ApplyMate-Runtime-POC4 
+src                            C:\ApplyMate-Runtime-POC4                                                               
+sizeOk                         True                                                                                    
+spotOk                         True                                                                                    
+countOk                        True                                                                                    
+status                         moved                                                                                   
+dest                           C:\xampp\htdocs\Laravel\ApplyMate\project-management\poc\runtime\ApplyMate-Runtime-POC5 
+src                            C:\ApplyMate-Runtime-POC5                                                               
+sizeOk                         True                                                                                    
+spotOk                         True                                                                                    
+countOk                        True                                                                                    
+status                         moved                                                                                   
+dest                           C:\xampp\htdocs\Laravel\ApplyMate\project-management\poc\runtime\ApplyMate-Runtime-POC6 
+src                            C:\ApplyMate-Runtime-POC6                                                               
+sizeOk                         True                                                                                    
+spotOk                         True                                                                                    
+countOk                        True                                                                                    
+status                         moved                                                                                   
+dest                           C:\xampp\htdocs\Laravel\ApplyMate\project-management\poc\runtime\ApplyMate-Runtime-POC7 
+src                            C:\ApplyMate-Runtime-POC7                                                               
+sizeOk                         True                                                                                    
+spotOk                         True                                                                                    
+countOk                        True                                                                                    
+status                         moved                                                                                   
+
+

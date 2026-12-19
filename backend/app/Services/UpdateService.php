@@ -85,13 +85,15 @@ class UpdateService
         ];
     }
 
-    public function checkForUpdates(?string $manifestPath = null): array
+    public function checkForUpdates(?string $manifestPath = null, ?array $manifestContent = null): array
     {
         $this->transition('CHECKING');
 
         $manifest = null;
 
-        if ($manifestPath !== null && $manifestPath !== '') {
+        if ($manifestContent !== null) {
+            $manifest = $manifestContent;
+        } elseif ($manifestPath !== null && $manifestPath !== '') {
             if (! File::exists($manifestPath)) {
                 $this->transition('IDLE', ['error_message' => 'Update manifest not available.']);
 
@@ -107,7 +109,7 @@ class UpdateService
             }
         }
 
-        if ($manifest === null && $manifestPath === null) {
+        if ($manifest === null && $manifestPath === null && $manifestContent === null) {
             $source = (string) (config('updates.release_source_url') ?? '');
             if ($source !== '') {
                 $fetched = $this->fetchRemoteManifest($source);
@@ -198,7 +200,14 @@ class UpdateService
             if ($zip->open($packagePath) !== true) {
                 return ['verified' => false, 'reason' => 'archive_unreadable'];
             }
-            $unsafe = app(BackupService::class)->assertSafeArchiveEntries($zip);
+            $backup = app(BackupService::class);
+            $unsafe = $backup->assertSafeArchiveEntries($zip);
+            if ($unsafe === null) {
+                $unsafe = $backup->assertArchiveExpansionWithinLimit(
+                    $zip,
+                    max(1, (int) config('updates.max_uncompressed_bytes', 2147483648)),
+                );
+            }
             $zip->close();
             if ($unsafe !== null) {
                 return ['verified' => false, 'reason' => 'unsafe_archive', 'detail' => $unsafe];
@@ -220,13 +229,19 @@ class UpdateService
 
     public function downloadUpdate(array $manifest, ?string $targetDirectory = null): string
     {
+        $manifestError = $this->validateManifest($manifest);
+        if ($manifestError !== null) {
+            throw new \RuntimeException('Invalid update manifest: ' . $manifestError);
+        }
+
         $this->transition('DOWNLOADING', ['to_version' => $manifest['version'] ?? null]);
 
         $targetDirectory ??= storage_path('app/updates/downloads');
         File::ensureDirectoryExists($targetDirectory);
 
         $name = basename((string) ($manifest['package_url'] ?? $manifest['package_path'] ?? ''));
-        if ($name === '' || $name === '.' || $name === '..') {
+        $name = preg_replace('/[^A-Za-z0-9._-]/', '_', $name) ?? '';
+        if ($name === '' || $name === '.' || $name === '..' || trim($name, '.') === '') {
             $name = 'applymate-' . (string) ($manifest['version'] ?? 'update') . '.zip';
         }
         $target = $targetDirectory . DIRECTORY_SEPARATOR . $name;
@@ -661,6 +676,7 @@ class UpdateService
         }
 
         $response = Http::withOptions(['verify' => true])
+            ->withoutRedirecting()
             ->timeout((int) config('updates.download_timeout_seconds', 60))
             ->get($source);
 
@@ -706,6 +722,7 @@ class UpdateService
 
         try {
             $response = Http::withOptions(['verify' => true])
+                ->withoutRedirecting()
                 ->timeout((int) config('updates.download_timeout_seconds', 60))
                 ->get($source);
         } catch (\Throwable) {
@@ -776,6 +793,13 @@ class UpdateService
                 throw new \RuntimeException('Unsafe update package: ' . $unsafe);
             }
 
+            $maxBytes = max(1, (int) config('updates.max_uncompressed_bytes', 2147483648));
+            $oversized = $backup->assertArchiveExpansionWithinLimit($zip, $maxBytes);
+            if ($oversized !== null) {
+                throw new \RuntimeException('Unsafe update package: ' . $oversized);
+            }
+
+            $budget = $maxBytes;
             for ($index = 0; $index < $zip->numFiles; $index++) {
                 $name = $zip->getNameIndex($index);
                 if ($name === false || str_ends_with($name, '/')) {
@@ -792,7 +816,7 @@ class UpdateService
                     fclose($input);
                     throw new \RuntimeException('Unable to stage update entry: ' . $name);
                 }
-                stream_copy_to_stream($input, $output);
+                $budget -= $backup->copyStreamWithLimit($input, $output, $budget);
                 fclose($input);
                 fclose($output);
             }

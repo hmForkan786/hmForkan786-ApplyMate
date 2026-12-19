@@ -2,7 +2,10 @@
 
 namespace App\Providers;
 
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\Rules\Password;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -19,7 +22,17 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        \Illuminate\Support\Facades\Gate::policy(\App\Models\User::class, \App\Policies\UserPolicy::class);
+        Gate::policy(\App\Models\User::class, \App\Policies\UserPolicy::class);
+
+        // Authoritative password policy for registration, admin-created users
+        // and any future password change flow. No network-dependent check
+        // (uncompromised) is used so the local-first desktop app stays usable
+        // offline.
+        Password::defaults(static fn (): Password => Password::min(12)
+            ->letters()
+            ->mixedCase()
+            ->numbers()
+            ->symbols());
 
         // Named API rate limiters (config/rate_limits.php). The callback is
         // evaluated per request, so limits are env-configurable and tests can

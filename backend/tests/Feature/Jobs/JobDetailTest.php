@@ -170,7 +170,7 @@ class JobDetailTest extends TestCase
 
     public function test_store_and_update_reject_unsafe_source_url_schemes_but_allow_http_https(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->create(['is_admin' => true]);
         $this->loginAs($user);
 
         $base = [

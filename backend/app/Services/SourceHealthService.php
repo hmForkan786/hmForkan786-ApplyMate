@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\JobSource;
 use App\Models\SourceHealthCheck;
-use Illuminate\Support\Facades\Http;
 
 /** Bounded dry-run test connection for a source; never activates schedules. */
 class SourceHealthService
@@ -14,6 +13,7 @@ class SourceHealthService
         private SourceAdapterRegistry $registry,
         private SourceNormalizationService $normalizer,
         private SourceWorkerBridgeService $bridge,
+        private SourceBrowserFetchService $browserFetch,
     ) {}
 
     /** @return array<string, mixed> */
@@ -38,8 +38,33 @@ class SourceHealthService
         $sample = [];
         $body = '';
         try {
-            $response = Http::timeout(15)->connectTimeout(5)->get($url);
-            $body = (string) $response->body();
+            if (! empty($spec['fetch_via_browser'])) {
+                // JavaScript-rendered listing: let the local Playwright worker
+                // render the page, then extract from the rendered HTML.
+                $rendered = $this->browserFetch->fetch((string) ($check['final_url'] ?? $url));
+                if (! ($rendered['ok'] ?? false)) {
+                    SourceHealthCheck::create([
+                        'user_id' => $source->user_id,
+                        'job_source_id' => $source->id,
+                        'error' => substr('browser_fetch:' . (string) ($rendered['reason'] ?? 'failed'), 0, 255),
+                    ]);
+
+                    return ['ok' => false, 'reason' => (string) ($rendered['reason'] ?? 'browser_fetch_failed'),
+                        'message' => 'Browser rendering failed.'];
+                }
+                $body = (string) $rendered['html'];
+            } else {
+                $fetched = $this->validation->fetchPinned((string) ($check['final_url'] ?? $url));
+                if (! ($fetched['ok'] ?? false)) {
+                    SourceHealthCheck::create([
+                        'user_id' => $source->user_id, 'job_source_id' => $source->id,
+                        'error' => substr((string) ($fetched['reason'] ?? 'request_failed'), 0, 255),
+                    ]);
+
+                    return $fetched;
+                }
+                $body = (string) $fetched['response']->body();
+            }
             if (strlen($body) > 5242880) {
                 return ['ok' => false, 'reason' => 'body_too_large',
                     'message' => 'Extraction body exceeds the 5 MB limit.'];

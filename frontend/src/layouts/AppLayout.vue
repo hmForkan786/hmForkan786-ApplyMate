@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import SidebarNav from '@/components/navigation/SidebarNav.vue';
+import StatusBar from '@/components/navigation/StatusBar.vue';
 
 const isMobileNavOpen = ref(false);
 
@@ -58,9 +59,11 @@ function closeMobileNav(): void {
 
         <!-- Content area -->
         <div class="lg:pl-64">
-            <main class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+            <main class="mx-auto max-w-7xl px-4 pt-8 pb-14 sm:px-6 lg:px-8">
                 <router-view />
             </main>
         </div>
+
+        <StatusBar />
     </div>
 </template>

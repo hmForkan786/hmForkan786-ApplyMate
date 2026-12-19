@@ -94,6 +94,27 @@ class JobController extends Controller
         ]);
     }
 
+    /**
+     * Read a job listing link and return the details found on the page so the
+     * UI can pre-fill the add form. Fetching is SSRF-checked and read-only.
+     */
+    public function extractLink(Request $request, \App\Services\JobLinkExtractor $extractor): JsonResponse
+    {
+        $data = $request->validate([
+            'url' => ['required', 'string', 'max:2048'],
+        ]);
+
+        $result = $extractor->extract((string) $data['url']);
+        if (! ($result['ok'] ?? false)) {
+            return response()->json([
+                'message' => $result['message'] ?? 'Could not read the job link.',
+                'reason' => $result['reason'] ?? 'fetch_failed',
+            ], 422);
+        }
+
+        return response()->json($result);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([

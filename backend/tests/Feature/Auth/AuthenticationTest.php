@@ -25,8 +25,8 @@ class AuthenticationTest extends TestCase
         $response = $this->postJson('/api/v1/auth/register', [
             'name' => 'Jane Doe',
             'email' => 'jane@example.com',
-            'password' => 'super-secret-password',
-            'password_confirmation' => 'super-secret-password',
+            'password' => 'Super-Secret-Password1!',
+            'password_confirmation' => 'Super-Secret-Password1!',
         ], self::SPA_HEADERS);
 
         $response->assertStatus(201)
@@ -113,6 +113,45 @@ class AuthenticationTest extends TestCase
 
         $this->postJson('/api/v1/auth/logout', [], self::SPA_HEADERS)
             ->assertStatus(401);
+    }
+
+    public function test_suspended_account_cannot_log_in(): void
+    {
+        \App\Models\User::factory()->create([
+            'email' => 'suspended@example.com',
+            'suspended_at' => now(),
+        ]);
+
+        $response = $this->postJson('/api/v1/auth/login', [
+            'email' => 'suspended@example.com',
+            'password' => 'password',
+        ], self::SPA_HEADERS);
+
+        $response->assertStatus(403)
+            ->assertJsonPath('message', 'This account has been suspended.');
+
+        $this->assertGuest('web');
+    }
+
+    public function test_suspending_an_account_ends_its_existing_session(): void
+    {
+        $user = \App\Models\User::factory()->create();
+
+        $this->postJson('/api/v1/auth/login', [
+            'email' => $user->email,
+            'password' => 'password',
+        ], self::SPA_HEADERS)->assertStatus(200);
+
+        $this->getJson('/api/v1/auth/me', self::SPA_HEADERS)->assertStatus(200);
+
+        $user->forceFill(['suspended_at' => now()])->save();
+
+        // Simulate a fresh request process (each real PHP request resolves
+        // guards anew; Laravel's test client reuses this application).
+        $this->app['auth']->forgetGuards();
+
+        $this->getJson('/api/v1/auth/me', self::SPA_HEADERS)->assertStatus(401);
+        $this->assertGuest('web');
     }
 
     public function test_logout_ends_the_session(): void

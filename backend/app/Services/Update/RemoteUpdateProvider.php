@@ -19,7 +19,9 @@ class RemoteUpdateProvider implements UpdateSourceProvider
         }
 
         try {
-            $response = Http::timeout((int) config('updates.download_timeout_seconds', 60))->get($source);
+            $response = Http::timeout((int) config('updates.download_timeout_seconds', 60))
+                ->withoutRedirecting()
+                ->get($source);
         } catch (\Throwable) {
             return null;
         }

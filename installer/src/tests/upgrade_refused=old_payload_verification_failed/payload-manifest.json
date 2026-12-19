@@ -1,0 +1,24 @@
+{
+  "aggregate_sha256": "7ba2bc81104dfd231d2a81a09a82880f245f8b2be162317e1a9556e2bffa27b9",
+  "application_version": "new",
+  "file_count": 3,
+  "files": [
+    {
+      "path": "app/backend/artisan",
+      "sha256": "11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437",
+      "size": 3
+    },
+    {
+      "path": "installer/verify_payload.ps1",
+      "sha256": "2e80fdeb9a9a034e9d630c228f51233134fa8b09235f8b6b266e87d9c4b336b0",
+      "size": 6883
+    },
+    {
+      "path": "version.txt",
+      "sha256": "9f5d1ba48d2fd5c3aaa39bad078e9a929f1d292511f8febc308def37c3840ab2",
+      "size": 5
+    }
+  ],
+  "generator": "applymate-installer-payload-manifest/1.0",
+  "schema_version": 1
+}

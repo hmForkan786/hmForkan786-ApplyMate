@@ -107,6 +107,7 @@ function handleApiError(error: unknown): void {
                     name="password"
                     autocomplete="new-password"
                     required
+                    minlength="12"
                     class="mt-1.5 block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-emerald-500 focus:ring-emerald-500"
                     :class="fieldErrors.password ? 'border-red-300' : ''"
                     :aria-invalid="fieldErrors.password ? 'true' : undefined"
@@ -114,7 +115,7 @@ function handleApiError(error: unknown): void {
                 <p v-if="fieldErrors.password" class="mt-1 text-xs text-red-600" role="alert">
                     {{ fieldErrors.password[0] }}
                 </p>
-                <p v-else class="mt-1 text-xs text-slate-400">At least 8 characters.</p>
+                <p v-else class="mt-1 text-xs text-slate-400">At least 12 characters with upper and lower case, a number and a symbol.</p>
             </div>
 
             <div>

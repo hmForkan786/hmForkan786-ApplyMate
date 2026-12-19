@@ -15,6 +15,16 @@ const preflight = ref<PreflightResult | null>(null);
 const installResult = ref<InstallResult | null>(null);
 const rollbackConfirmation = ref('');
 const rollbackReason = ref('');
+const uploadingPackage = ref(false);
+const uploadProgress = ref(0);
+const uploadedPackageName = ref('');
+const packageFileInput = ref<HTMLInputElement | null>(null);
+const manifestFileInput = ref<HTMLInputElement | null>(null);
+const checkFileInput = ref<HTMLInputElement | null>(null);
+
+const canInstall = computed(
+    () => packagePath.value.trim() !== '' && manifestJson.value.trim() !== '' && !loading.value && !uploadingPackage.value,
+);
 
 const stateTone = computed(() => {
     const state = status.value?.state ?? '';
@@ -34,6 +44,9 @@ function describe(err: unknown, fallback: string): string {
 }
 
 function parseManifest(): UpdateManifest {
+    if (!manifestJson.value.trim()) {
+        throw new Error('Manifest JSON is empty — paste it below or use Browse… to load a manifest file.');
+    }
     try {
         const parsed = JSON.parse(manifestJson.value) as UpdateManifest;
         if (!parsed || typeof parsed !== 'object' || !parsed.version || !parsed.sha256) {
@@ -63,12 +76,75 @@ async function loadStatus(): Promise<void> {
     status.value = data;
 }
 
-async function check(): Promise<void> {
+async function check(manifest?: UpdateManifest): Promise<void> {
     await run(async () => {
-        const { data } = await updateService.check(manifestPath.value || undefined);
+        const { data } = await updateService.check(manifest ? undefined : manifestPath.value || undefined, manifest);
         message.value = `Check result: ${data.status ?? 'unknown'}`;
         await loadStatus();
     }, 'Update check');
+}
+
+function makeUploadId(): string {
+    const cryptoObj = globalThis.crypto as Crypto | undefined;
+    if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+        return cryptoObj.randomUUID();
+    }
+    return `upload-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+async function onPackageFileChange(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+
+    const CHUNK_SIZE = 1024 * 1024;
+    const total = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+    const uploadId = makeUploadId();
+    uploadingPackage.value = true;
+    uploadProgress.value = 0;
+    error.value = '';
+    message.value = '';
+    try {
+        for (let index = 0; index < total; index += 1) {
+            const form = new FormData();
+            form.append('chunk', file.slice(index * CHUNK_SIZE, (index + 1) * CHUNK_SIZE), file.name);
+            form.append('upload_id', uploadId);
+            form.append('index', String(index));
+            form.append('total', String(total));
+            await updateService.uploadChunk(form);
+            uploadProgress.value = Math.round(((index + 1) / total) * 100);
+        }
+        const { data } = await updateService.uploadComplete(uploadId, total, file.name);
+        packagePath.value = data.path;
+        uploadedPackageName.value = data.filename;
+        message.value = `Package uploaded: ${data.filename} (${(data.size_bytes / 1024).toFixed(1)} KB) — SHA-256 ${data.sha256}`;
+    } catch (err) {
+        error.value = describe(err, 'Package upload failed.');
+    } finally {
+        uploadingPackage.value = false;
+    }
+}
+
+async function onManifestFileChange(event: Event, runCheck: boolean): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+
+    error.value = '';
+    message.value = '';
+    try {
+        manifestJson.value = await file.text();
+        const parsed = parseManifest();
+        if (runCheck) {
+            await check(parsed);
+        } else {
+            message.value = `Manifest loaded: ${file.name}`;
+        }
+    } catch (err) {
+        error.value = err instanceof Error ? err.message : 'Could not read the manifest file.';
+    }
 }
 
 async function verify(): Promise<void> {
@@ -153,8 +229,14 @@ onMounted(() => run(loadStatus, 'Status load'));
             <div class="rounded-xl border border-slate-200 p-4">
                 <h2 class="text-sm font-semibold text-slate-900">Check for updates</h2>
                 <p class="mt-1 text-xs text-slate-500">Leave empty to use the configured release source or local manifest.</p>
-                <input v-model="manifestPath" class="mt-3 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="C:\path\to\update-manifest.json" />
-                <button class="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" :disabled="loading" @click="check">
+                <div class="mt-3 flex gap-2">
+                    <input v-model="manifestPath" class="block w-full min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="C:\path\to\update-manifest.json" />
+                    <button type="button" class="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50" :disabled="loading" @click="checkFileInput?.click()">
+                        Browse…
+                    </button>
+                    <input ref="checkFileInput" type="file" accept=".json,application/json" class="hidden" @change="onManifestFileChange($event, true)" />
+                </div>
+                <button class="mt-3 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" :disabled="loading" @click="check()">
                     Check
                 </button>
             </div>
@@ -184,16 +266,35 @@ onMounted(() => run(loadStatus, 'Status load'));
             </p>
             <label class="mt-3 block text-xs font-medium text-slate-600">
                 Package path
-                <input v-model="packagePath" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="C:\path\to\applymate-update.zip" />
+                <span class="mt-1 flex gap-2">
+                    <input v-model="packagePath" class="block min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="C:\path\to\applymate-update.zip" />
+                    <button type="button" class="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 transition hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50" :disabled="uploadingPackage" @click="packageFileInput?.click()">
+                        {{ uploadingPackage ? 'Uploading…' : 'Browse…' }}
+                    </button>
+                    <input ref="packageFileInput" type="file" accept=".zip,application/zip" class="hidden" @change="onPackageFileChange" />
+                </span>
             </label>
-            <label class="mt-3 block text-xs font-medium text-slate-600">
-                Manifest JSON
-                <textarea v-model="manifestJson" rows="8" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" placeholder='{"version":"1.1.0","sha256":"...","size_bytes":123,"platform":"windows"}' />
-            </label>
+            <div v-if="uploadingPackage" class="mt-2">
+                <div class="h-2 overflow-hidden rounded-full bg-slate-200">
+                    <div class="h-full rounded-full bg-emerald-500 transition-all" :style="{ width: `${uploadProgress}%` }"></div>
+                </div>
+                <p class="mt-1 text-xs text-slate-500">Uploading package… {{ uploadProgress }}%</p>
+            </div>
+            <p v-else-if="uploadedPackageName" class="mt-2 text-xs text-emerald-700">
+                Uploaded file: {{ uploadedPackageName }} — server path is filled in above.
+            </p>
+            <div class="mt-3 flex items-center justify-between">
+                <span class="text-xs font-medium text-slate-600">Manifest JSON</span>
+                <button type="button" class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50" :disabled="loading" @click="manifestFileInput?.click()">
+                    Browse manifest…
+                </button>
+                <input ref="manifestFileInput" type="file" accept=".json,application/json" class="hidden" @change="onManifestFileChange($event, false)" />
+            </div>
+            <textarea v-model="manifestJson" rows="8" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" placeholder='{"version":"1.1.0","sha256":"...","size_bytes":123,"platform":"windows"}' />
             <div class="mt-3 flex flex-wrap gap-2">
-                <button class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium disabled:opacity-50" :disabled="loading" @click="verify">Verify package</button>
-                <button class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium disabled:opacity-50" :disabled="loading" @click="runPreflight">Preflight</button>
-                <button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" :disabled="loading" @click="install">Install staged update</button>
+                <button class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium disabled:opacity-50" :disabled="!canInstall" @click="verify">Verify package</button>
+                <button class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium disabled:opacity-50" :disabled="!canInstall" @click="runPreflight">Preflight</button>
+                <button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" :disabled="!canInstall" @click="install">Install staged update</button>
             </div>
 
             <div v-if="preflight" class="mt-4">

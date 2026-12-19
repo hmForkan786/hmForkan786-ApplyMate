@@ -101,10 +101,13 @@ Route::prefix('v1/jobs')->middleware('auth:sanctum')->group(function (): void {
     Route::get('/', [\App\Http\Controllers\Api\V1\JobController::class, 'index']);
     Route::get('/recommended', [\App\Http\Controllers\Api\V1\JobController::class, 'recommended']);
     Route::post('/', [\App\Http\Controllers\Api\V1\JobController::class, 'store']);
+    Route::post('/extract-link', [\App\Http\Controllers\Api\V1\JobController::class, 'extractLink'])->middleware('throttle:api-import');
     Route::get('/saved', [\App\Http\Controllers\Api\V1\JobController::class, 'saved']);
     Route::get('/{job}', [\App\Http\Controllers\Api\V1\JobController::class, 'show']);
-    Route::put('/{job}', [\App\Http\Controllers\Api\V1\JobController::class, 'update']);
-    Route::delete('/{job}', [\App\Http\Controllers\Api\V1\JobController::class, 'destroy']);
+    // Job listings are a shared catalogue. Editing or deleting one is an
+    // administrative action; ordinary users can add and save listings only.
+    Route::put('/{job}', [\App\Http\Controllers\Api\V1\JobController::class, 'update'])->middleware('admin');
+    Route::delete('/{job}', [\App\Http\Controllers\Api\V1\JobController::class, 'destroy'])->middleware('admin');
     Route::post('/{job}/save', [\App\Http\Controllers\Api\V1\JobController::class, 'save']);
     Route::delete('/{job}/save', [\App\Http\Controllers\Api\V1\JobController::class, 'unsave']);
     Route::post('/{job}/analyze', [\App\Http\Controllers\Api\V1\JobAnalysisController::class, 'analyze'])->middleware('throttle:api-ai');
@@ -124,6 +127,10 @@ Route::prefix('v1/eligibility-assessments')->middleware('auth:sanctum')->group(f
 // Database-backed RBAC administration. Every mutation is additionally
 // policy-checked in the controller (Super Admin only for privileged changes).
 Route::prefix('v1/admin')->middleware('auth:sanctum')->group(function (): void {
+    Route::get('/system-health', [\App\Http\Controllers\Api\V1\SystemHealthController::class, 'index'])->middleware('admin');
+    Route::get('/audit-logs', [\App\Http\Controllers\Api\V1\AuditLogController::class, 'index'])->middleware('admin');
+    Route::get('/system-settings', [\App\Http\Controllers\Api\V1\SystemSettingsController::class, 'index'])->middleware('admin');
+    Route::put('/system-settings', [\App\Http\Controllers\Api\V1\SystemSettingsController::class, 'update'])->middleware('admin');
     Route::get('/rbac', [\App\Http\Controllers\Api\V1\RbacController::class, 'index'])->middleware('permission:roles.view');
     Route::put('/rbac/roles/{role}/permissions', [\App\Http\Controllers\Api\V1\RbacController::class, 'updateRolePermissions'])->middleware('permission:roles.update');
     Route::post('/rbac/users/{user}/roles', [\App\Http\Controllers\Api\V1\RbacController::class, 'assignRole'])->middleware('permission:roles.assign');
@@ -199,6 +206,7 @@ Route::prefix('v1/job-source-library')->middleware('auth:sanctum')->group(functi
     Route::put('/{jobSource}', [\App\Http\Controllers\Api\V1\JobSourceLibraryController::class, 'update']);
     Route::delete('/{jobSource}', [\App\Http\Controllers\Api\V1\JobSourceLibraryController::class, 'destroy']);
     Route::post('/{jobSource}/test', [\App\Http\Controllers\Api\V1\JobSourceLibraryController::class, 'testConnection']);
+    Route::post('/{jobSource}/diagnose', [\App\Http\Controllers\Api\V1\JobSourceLibraryController::class, 'diagnose'])->middleware('throttle:api-import');
     Route::post('/{jobSource}/analyze', [\App\Http\Controllers\Api\V1\JobSourceLibraryController::class, 'analyzeStructure'])->middleware('throttle:api-ai');
     Route::get('/{jobSource}/adapters', [\App\Http\Controllers\Api\V1\JobSourceLibraryController::class, 'adapters']);
     Route::post('/adapters/{adapterVersion}/approve', [\App\Http\Controllers\Api\V1\JobSourceLibraryController::class, 'approveAdapter']);
@@ -250,9 +258,12 @@ Route::prefix('v1/backups')->middleware(['auth:sanctum', 'permission:backups.vie
     Route::post('/', [\App\Http\Controllers\Api\V1\BackupController::class, 'create'])->middleware('permission:backups.create');
     Route::post('/verify', [\App\Http\Controllers\Api\V1\BackupController::class, 'verify']);
     Route::post('/restore', [\App\Http\Controllers\Api\V1\BackupController::class, 'restore'])->middleware('permission:backups.restore');
-    Route::post('/import', [\App\Http\Controllers\Api\V1\BackupController::class, 'import'])->middleware('throttle:api-import');
+    Route::post('/import', [\App\Http\Controllers\Api\V1\BackupController::class, 'import'])->middleware(['permission:backups.create', 'throttle:api-import']);
+    Route::post('/upload-chunk', [\App\Http\Controllers\Api\V1\BackupController::class, 'uploadChunk'])->middleware(['permission:backups.create', 'throttle:api-import']);
+    Route::post('/upload-complete', [\App\Http\Controllers\Api\V1\BackupController::class, 'uploadComplete'])->middleware(['permission:backups.create', 'throttle:api-import']);
     Route::get('/{backup}', [\App\Http\Controllers\Api\V1\BackupController::class, 'show']);
     Route::get('/{backup}/export', [\App\Http\Controllers\Api\V1\BackupController::class, 'export']);
+    Route::get('/{backup}/download', [\App\Http\Controllers\Api\V1\BackupController::class, 'download']);
 });
 
 Route::prefix('v1/updates')->middleware(['auth:sanctum', 'permission:system.updates.manage'])->group(function (): void {
@@ -264,6 +275,8 @@ Route::prefix('v1/updates')->middleware(['auth:sanctum', 'permission:system.upda
     Route::post('/install', [\App\Http\Controllers\Api\V1\UpdateController::class, 'install']);
     Route::post('/rollback', [\App\Http\Controllers\Api\V1\UpdateController::class, 'rollback']);
     Route::post('/recover', [\App\Http\Controllers\Api\V1\UpdateController::class, 'recover']);
+    Route::post('/upload-chunk', [\App\Http\Controllers\Api\V1\UpdateController::class, 'uploadChunk']);
+    Route::post('/upload-complete', [\App\Http\Controllers\Api\V1\UpdateController::class, 'uploadComplete']);
 });
 
 // Browser automation (authenticated).
