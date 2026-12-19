@@ -3,6 +3,12 @@
 
 AI-assisted job application assistant: **Laravel 12 API** (`backend/`) + **Vue 3 + TypeScript SPA** (`frontend/`) + **Python Browser Worker** (`worker/`, FastAPI + Playwright). Designed for local development on **Windows with XAMPP (MariaDB/MySQL)**.
 
+## Windows installer
+
+Download the latest Windows installer from the GitHub Release:
+
+[Download ApplyMate Setup 1.0.1 (Windows x64)](../../releases/latest/download/ApplyMate-Setup-1.0.1-Windows-x64.exe)
+
 > Preserve existing project structure, `.env` files, `.qodo`, and database contents. Do **not** run destructive commands (no migrate:fresh/reset, no DB drop/truncate, no broad cleanup).
 
 ## Repository structure
