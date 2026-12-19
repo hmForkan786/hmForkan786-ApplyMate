@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # ApplyMate
 
 AI-assisted job application assistant: **Laravel 12 API** (`backend/`) + **Vue 3 + TypeScript SPA** (`frontend/`) + **Python Browser Worker** (`worker/`, FastAPI + Playwright). Designed for local development on **Windows with XAMPP (MariaDB/MySQL)**.
@@ -56,6 +57,13 @@ php artisan serve --host=127.0.0.1 --port=8000
 
 - **Health check:** `GET http://127.0.0.1:8000/api/v1/health`
 - **Auth:** Sanctum SPA (cookie/session). Frontend must run on an allowed stateful domain.
+
+## Super Admin creation tools
+
+The `create-super-admin` tools are available at:
+
+- `F:\ApplyMate-backup\2026-12-18\tools\create-super-admin\create-super-admin.cmd`
+- `F:\ApplyMate-backup\2026-12-18\tools\create-super-admin\create-super-admin.ps1`
 
 ## Queue worker and scheduler (required for full operation)
 
@@ -161,3 +169,7 @@ python -m pytest -q
 - **External sites:** application submission is always manual; execution assistant is guided/read-only with explicit user confirmation and user-provided (unverified) evidence. No CAPTCHA/Cloudflare/login/anti-bot bypass.
 - **Browser verification:** live interactive end-to-end browser verification depends on a running authenticated stack and worker; automated tests/builds validate API/logic but not every real-site/worker runtime scenario.
 - **Secrets/safety:** tokens and provider keys remain server-side; URL safety/ownership checks and existing safety restrictions must not be weakened.
+=======
+# hmForkan786-ApplyMate
+ApplyMate is a desktop job-search assistant that helps you discover opportunities, organize applications, assess job fit, and manage your career journey. Built with Laravel, Vue 3, Python, and Tauri, it brings job discovery and application management together in one application.
+>>>>>>> 253ebcc5a3c6abc2e74af175ee1bf5df9e529d0d

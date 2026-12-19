@@ -95,6 +95,11 @@ rights required):
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\create-super-admin.ps1
 ```
 
+The `create-super-admin` tools are also available at:
+
+- `F:\ApplyMate-backup\2026-12-18\tools\create-super-admin\create-super-admin.cmd`
+- `F:\ApplyMate-backup\2026-12-18\tools\create-super-admin\create-super-admin.ps1`
+
 The script reads the local runtime port and the DPAPI-protected `APP_KEY`,
 then invokes the shipped `applymate:create-admin --super-admin` command. The
 password is prompted hidden and is not placed in command-line arguments or
