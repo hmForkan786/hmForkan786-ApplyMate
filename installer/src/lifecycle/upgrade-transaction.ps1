@@ -34,7 +34,13 @@ param(
     [string]$InstallRoot,
     [string]$StagingDir,
     [string]$PythonExe,
-    [switch]$Resume
+    [switch]$Resume,
+    # NSIS passes this for upgrades. The old tree is app-owned and is renamed
+    # to the rollback sibling without being hashed: runtime-generated files
+    # (notably Python __pycache__) are expected and must not block an upgrade.
+    # The staged new payload is still verified before activation. The default
+    # remains strict for tests and diagnostic callers.
+    [switch]$SkipOldPayloadVerification
 )
 
 $ErrorActionPreference = 'Stop'
@@ -141,6 +147,30 @@ function Get-Version([string]$Root) {
     return ([System.IO.File]::ReadAllText((Get-ExtendedPath $file))).Trim()
 }
 
+function Get-PreservedSiblingPath([string]$Path) {
+    $parent = [System.IO.Path]::GetDirectoryName($Path)
+    $leaf = [System.IO.Path]::GetFileName($Path)
+    $stamp = [DateTime]::Now.ToString('yyyyMMdd-HHmmss')
+    $candidate = [System.IO.Path]::Combine($parent, "$leaf-preserved-$stamp")
+    $suffix = 1
+    while ([System.IO.Directory]::Exists((Get-ExtendedPath $candidate)) -or
+           [System.IO.File]::Exists((Get-ExtendedPath $candidate))) {
+        $candidate = [System.IO.Path]::Combine($parent, "$leaf-preserved-$stamp-$suffix")
+        $suffix++
+    }
+    return $candidate
+}
+
+function Move-ToPreservedSibling([string]$Path) {
+    $target = Get-PreservedSiblingPath $Path
+    if ([System.IO.Directory]::Exists((Get-ExtendedPath $Path))) {
+        [System.IO.Directory]::Move((Get-ExtendedPath $Path), (Get-ExtendedPath $target))
+    } else {
+        [System.IO.File]::Move((Get-ExtendedPath $Path), (Get-ExtendedPath $target))
+    }
+    return $target
+}
+
 function Test-InstallIdentity([string]$Root, [string]$StateDir) {
     $installFile = [System.IO.Path]::Combine($StateDir, 'install.id')
     if (-not [System.IO.File]::Exists((Get-ExtendedPath $installFile))) { return $false }
@@ -175,6 +205,78 @@ function Stop-Runtime([string]$Root, [string]$StateDir, [string]$Python) {
     $code = $LASTEXITCODE
     foreach ($line in $lines) { [Console]::Out.WriteLine([string]$line) }
     return $code
+}
+
+function Get-GuiProcessIds([string]$Root) {
+    $guiPath = [System.IO.Path]::Combine($Root.TrimEnd('\') + '\', 'ApplyMate.exe')
+    $ids = @()
+    foreach ($info in @(Get-CimInstance Win32_Process -Filter "Name='ApplyMate.exe'" -ErrorAction SilentlyContinue)) {
+        $exe = [string]$info.ExecutablePath
+        if (-not [string]::IsNullOrWhiteSpace($exe) -and
+            [string]::Equals($exe, $guiPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $ids += [int]$info.ProcessId
+        }
+    }
+    return $ids
+}
+
+function Close-InstallGui([string]$Root) {
+    $running = @(Get-GuiProcessIds $Root)
+    if ($running.Count -eq 0) { return $true }
+    foreach ($procId in $running) {
+        $process = Get-Process -Id $procId -ErrorAction SilentlyContinue
+        if ($null -ne $process -and $process.MainWindowHandle -ne 0) {
+            [void]$process.CloseMainWindow()
+        }
+    }
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+        if (@(Get-GuiProcessIds $Root).Count -eq 0) { return $true }
+    }
+    # The shell occasionally destroys its window but keeps the process alive
+    # after the runtime was stopped. It is a stateless frontend and the runtime
+    # is already stopped: terminate only the verified executable under the
+    # approved root after the graceful close window elapsed.
+    foreach ($procId in @(Get-GuiProcessIds $Root)) {
+        try {
+            $process = Get-Process -Id $procId -ErrorAction Stop
+            $process.Kill()
+        } catch { }
+    }
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+        if (@(Get-GuiProcessIds $Root).Count -eq 0) {
+            [Console]::Out.WriteLine('application_closed_forcefully=true')
+            return $true
+        }
+    }
+    return $false
+}
+
+function Get-InstallProcesses([string]$Root) {
+    $running = New-Object System.Collections.Generic.List[object]
+    $rootPrefix = $Root.TrimEnd('\') + '\'
+    foreach ($info in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+        $exe = [string]$info.ExecutablePath
+        if ([string]::IsNullOrWhiteSpace($exe)) { continue }
+        if (-not $exe.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        $running.Add([pscustomobject]@{ Id = [int]$info.ProcessId; Name = [string]$info.Name; Path = $exe })
+    }
+    return $running
+}
+
+function Wait-InstallQuiescent([string]$Root, [int]$TimeoutSeconds) {
+    # Closing the desktop shell lets its launcher run one final orchestrator
+    # stop. That short-lived Python process and any WebView2 children still hold
+    # handles inside the install root, so the root rename must wait for them.
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ($true) {
+        if (@(Get-InstallProcesses $Root).Count -eq 0) { return $true }
+        if ((Get-Date) -ge $deadline) { return $false }
+        Start-Sleep -Milliseconds 500
+    }
 }
 
 function Set-JournalState($Journal, [string]$State, [string]$Detail = '') {
@@ -218,19 +320,30 @@ try {
 
         'Prepare' {
             Assert-NoReparse $paths.Parent
-            if ([System.IO.Directory]::Exists((Get-ExtendedPath $paths.Staging))) {
-                if (-not $Resume) { Write-Output 'upgrade_refused=staging_exists'; exit 2 }
-            }
-
             $journal = Read-Journal $journalPath
-            if ($null -ne $journal -and -not $Resume) {
-                if (@('COMMITTED', 'CONFIRMED', 'ROLLBACK_COMPLETED') -notcontains [string]$journal.state) {
-                    Write-Output "upgrade_refused=incomplete_transaction state=$($journal.state)"
-                    exit 2
+            $completedStates = @('COMMITTED', 'CONFIRMED', 'ROLLBACK_COMPLETED')
+            $journalIsCompleted = ($null -eq $journal) -or ($completedStates -contains [string]$journal.state)
+            # A refusal before the backup rename leaves PREFLIGHT_PASSED (or
+            # DETECTED) in the journal while the live root is untouched. That
+            # transaction is inert; do not let it block every future upgrade.
+            $inertPreflight = $false
+            if ($null -ne $journal -and @('DETECTED', 'PREFLIGHT_PASSED') -contains [string]$journal.state) {
+                if ([System.IO.Directory]::Exists((Get-ExtendedPath $paths.Root))) {
+                    $inertPreflight = $true
+                    $journalIsCompleted = $true
                 }
             }
+            if ($null -ne $journal -and -not $journalIsCompleted -and -not $Resume) {
+                Write-Output "upgrade_refused=incomplete_transaction state=$($journal.state)"
+                exit 2
+            }
 
-            if ($null -eq $journal) {
+            # A completed transaction leaves its rollback copy (and possibly a
+            # staging tree) behind. Both are preserved as dated siblings in the
+            # final backup phase, after the runtime is stopped.
+            if ($journalIsCompleted) {
+                # Start a fresh transaction. Reusing the committed journal would
+                # carry activated/confirmed=true into the new upgrade.
                 $journal = @{
                     schema_version = 1
                     transaction_id = New-TransactionId
@@ -248,7 +361,14 @@ try {
 
             $isUpgrade = [System.IO.Directory]::Exists((Get-ExtendedPath $paths.Root))
             if ($isUpgrade) {
-                $journal.old_version = Get-Version $paths.Root
+                $oldVersion = Get-Version $paths.Root
+                if ([string]::IsNullOrWhiteSpace($oldVersion)) {
+                    # A half-removed tree must not consume the only good
+                    # rollback copy. Refuse before touching anything.
+                    Write-Output 'upgrade_refused=install_incomplete'
+                    exit 2
+                }
+                $journal.old_version = $oldVersion
                 $journal.rollback = $paths.Rollback
                 Assert-NoReparse $paths.Root
                 if (-not (Test-InstallIdentity $paths.Root $stateDir)) {
@@ -289,14 +409,25 @@ try {
                     if ($null -ne $journal) { $journal.legacy_runtime = $legacyHold }
                 }
 
-                $verification = Invoke-Verifier $paths.Root $verifier
-                if ($verification -ne 0) {
-                    Write-Output 'upgrade_refused=old_payload_verification_failed'
-                    exit 3
+                if (-not $SkipOldPayloadVerification) {
+                    $verification = Invoke-Verifier $paths.Root $verifier
+                    if ($verification -ne 0) {
+                        Write-Output 'upgrade_refused=old_payload_verification_failed'
+                        exit 3
+                    }
                 }
                 $stopCode = Stop-Runtime $paths.Root $stateDir $PythonExe
                 if ($stopCode -ne 0) {
                     Write-Output "upgrade_refused=runtime_stop_failed code=$stopCode"
+                    exit 2
+                }
+                if (-not (Close-InstallGui $paths.Root)) {
+                    Write-Output 'upgrade_refused=application_running'
+                    exit 2
+                }
+                if (-not (Wait-InstallQuiescent $paths.Root 30)) {
+                    $left = @(Get-InstallProcesses $paths.Root)
+                    Write-Output ("upgrade_refused=install_processes_running pids=" + (($left | ForEach-Object { $_.Id }) -join ','))
                     exit 2
                 }
             }
@@ -305,15 +436,54 @@ try {
             Write-Journal $journalPath $journal
 
             if ($isUpgrade) {
+                $preservedRollback = ''
                 if ([System.IO.Directory]::Exists((Get-ExtendedPath $paths.Rollback))) {
-                    if (-not $Resume) { Write-Output 'upgrade_refused=rollback_exists'; exit 2 }
+                    if (-not $Resume) {
+                        $preservedRollback = Move-ToPreservedSibling $paths.Rollback
+                        Write-Output "rollback_preserved=$preservedRollback"
+                    }
+                }
+                if (-not [System.IO.Directory]::Exists((Get-ExtendedPath $paths.Rollback))) {
+                    $moved = $false
+                    $deadline = (Get-Date).AddSeconds(30)
+                    while ($true) {
+                        try {
+                            [System.IO.Directory]::Move((Get-ExtendedPath $paths.Root), (Get-ExtendedPath $paths.Rollback))
+                            $moved = $true
+                            break
+                        } catch {
+                            if ((Get-Date) -ge $deadline) { break }
+                            Start-Sleep -Milliseconds 500
+                        }
+                    }
+                    if (-not $moved) {
+                        # The live root was not touched. Put the previous
+                        # rollback back under its original name so a refusal
+                        # leaves the recovery layout unchanged.
+                        if (-not [string]::IsNullOrWhiteSpace($preservedRollback) -and
+                            [System.IO.Directory]::Exists((Get-ExtendedPath $preservedRollback)) -and
+                            -not [System.IO.Directory]::Exists((Get-ExtendedPath $paths.Rollback))) {
+                            try {
+                                [System.IO.Directory]::Move((Get-ExtendedPath $preservedRollback), (Get-ExtendedPath $paths.Rollback))
+                                Write-Output "rollback_restored=$($paths.Rollback)"
+                            } catch {
+                                Write-Output "rollback_restore_failed=preserved=$preservedRollback"
+                            }
+                        }
+                        Write-Output 'upgrade_refused=root_move_failed'
+                        exit 2
+                    }
                 } else {
-                    [System.IO.Directory]::Move((Get-ExtendedPath $paths.Root), (Get-ExtendedPath $paths.Rollback))
+                    Write-Output "rollback_reused=$($paths.Rollback)"
                 }
                 $journal = Set-JournalState $journal 'BACKUP_CREATED' $paths.Rollback
                 Write-Journal $journalPath $journal
             }
 
+            if (-not $Resume -and [System.IO.Directory]::Exists((Get-ExtendedPath $paths.Staging))) {
+                $preservedStaging = Move-ToPreservedSibling $paths.Staging
+                Write-Output "staging_preserved=$preservedStaging"
+            }
             if (-not [System.IO.Directory]::Exists((Get-ExtendedPath $paths.Staging))) {
                 [System.IO.Directory]::CreateDirectory((Get-ExtendedPath $paths.Staging)) | Out-Null
             }
@@ -396,6 +566,19 @@ try {
             if ([string]$journal.state -eq 'COMMITTED' -and -not $Resume) {
                 Write-Output 'rollback_refuses_committed_transaction'
                 exit 2
+            }
+            if (@('DETECTED', 'PREFLIGHT_PASSED') -contains [string]$journal.state) {
+                # Preflight runs before the old tree is renamed. If the root is
+                # still present, a rollback must not replace it with a stale
+                # rollback sibling left by an earlier completed upgrade.
+                $preflightRollback = [string]$journal.rollback
+                $rootExists = [System.IO.Directory]::Exists((Get-ExtendedPath $paths.Root))
+                $rollbackExists = (-not [string]::IsNullOrWhiteSpace($preflightRollback)) -and
+                    [System.IO.Directory]::Exists((Get-ExtendedPath $preflightRollback))
+                if ($rootExists -or -not $rollbackExists) {
+                    Write-Output 'rollback_noop=backup_not_created'
+                    exit 0
+                }
             }
             $journal = Set-JournalState $journal 'ROLLBACK_STARTED'
             Write-Journal $journalPath $journal

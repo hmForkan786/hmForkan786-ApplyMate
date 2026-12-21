@@ -133,12 +133,15 @@ Section "Install ApplyMate" SEC_INSTALL
   ; Move NSIS's own working directory out of the install/staging trees so the
   ; transaction can rename them on the same volume.
   SetOutPath "$PLUGINSDIR"
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\upgrade-transaction.ps1" -Action Prepare -InstallRoot "$UpgradeRoot" -PythonExe "$UpgradeRoot\runtime\python\python.exe"'
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\upgrade-transaction.ps1" -Action Prepare -InstallRoot "$UpgradeRoot" -PythonExe "$UpgradeRoot\runtime\python\python.exe" -SkipOldPayloadVerification'
   Pop $UpgradeExit
   Pop $UpgradeOutput
   ${If} $UpgradeExit != "0"
     DetailPrint $UpgradeOutput
-    MessageBox MB_ICONSTOP "Upgrade preflight failed. No files were changed."
+    IfSilent preflight_failed_silent
+      MessageBox MB_ICONSTOP "Upgrade preflight failed. No files were changed.$\r$\n$\r$\n$UpgradeOutput"
+    preflight_failed_silent:
+    SetErrorLevel 2
     Abort
   ${EndIf}
   ; Derive the staging path from the approved root. Prepare's stdout also
@@ -166,14 +169,20 @@ Section "Install ApplyMate" SEC_INSTALL
   Pop $UpgradeOutput
   ${If} $UpgradeExit != "0"
     DetailPrint $UpgradeOutput
-    MessageBox MB_ICONSTOP "Payload integrity verification failed. Installation aborted."
+    IfSilent staging_verify_failed_silent
+      MessageBox MB_ICONSTOP "Payload integrity verification failed. Installation aborted."
+    staging_verify_failed_silent:
     Call RollbackAndVerify
+    SetErrorLevel 2
     Abort
   ${EndIf}
   Goto staging_manifest_ok
   staging_manifest_missing:
-    MessageBox MB_ICONSTOP "Payload manifest is missing. Installation aborted."
+    IfSilent staging_manifest_missing_silent
+      MessageBox MB_ICONSTOP "Payload manifest is missing. Installation aborted."
+    staging_manifest_missing_silent:
     Call RollbackAndVerify
+    SetErrorLevel 2
     Abort
   staging_manifest_ok:
 
@@ -184,8 +193,11 @@ Section "Install ApplyMate" SEC_INSTALL
   Pop $UpgradeOutput
   ${If} $UpgradeExit != "0"
     DetailPrint $UpgradeOutput
-    MessageBox MB_ICONSTOP "Activation failed. The previous installation will be restored."
+    IfSilent activation_failed_silent
+      MessageBox MB_ICONSTOP "Activation failed. The previous installation will be restored."
+    activation_failed_silent:
     Call RollbackAndVerify
+    SetErrorLevel 2
     Abort
   ${EndIf}
 
@@ -216,7 +228,7 @@ Section "Uninstall" SEC_UNINSTALL
   IfFileExists "$INSTDIR\installer\uninstall_cleanup.ps1" 0 cleanup_source_missing
     CopyFiles /SILENT "$INSTDIR\installer\uninstall_cleanup.ps1" "$PLUGINSDIR\uninstall_cleanup.ps1"
     IfFileExists "$PLUGINSDIR\uninstall_cleanup.ps1" 0 cleanup_source_missing
-      nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\uninstall_cleanup.ps1" -InstallRoot "$INSTDIR"'
+      nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\uninstall_cleanup.ps1" -InstallRoot "$INSTDIR" -Fast'
       Pop $R0
       Pop $R1
       Goto cleanup_ran
@@ -236,7 +248,9 @@ Section "Uninstall" SEC_UNINSTALL
     Delete "$INSTDIR\Uninstall.exe"
     RMDir "$INSTDIR"
   ${Else}
-    ${If} $R0 == "3"
+    ${If} $R0 == "2"
+      DetailPrint "Cleanup refused: ApplyMate is still running or could not be stopped. Files were preserved."
+    ${ElseIf} $R0 == "3"
       DetailPrint "Cleanup refused: install directory is not the approved ApplyMate root."
     ${ElseIf} $R0 == "4"
       DetailPrint "Cleanup refused: payload inventory could not be reconciled. Files were preserved."
@@ -244,7 +258,11 @@ Section "Uninstall" SEC_UNINSTALL
       DetailPrint "Partial cleanup: some application files or directories could not be removed."
     ${EndIf}
     IfSilent cleanup_failed_silent
-      MessageBox MB_ICONSTOP "Uninstall cleanup failed (code $R0). Application files, shortcuts and the uninstaller were preserved; resolve the cause and retry."
+      ${If} $R0 == "2"
+        MessageBox MB_ICONSTOP "ApplyMate is still running or could not be stopped. Quit ApplyMate and run the uninstaller again. Application files, shortcuts and the uninstaller were preserved."
+      ${Else}
+        MessageBox MB_ICONSTOP "Uninstall cleanup failed (code $R0). Application files, shortcuts and the uninstaller were preserved; resolve the cause and retry."
+      ${EndIf}
     cleanup_failed_silent:
     SetErrorLevel $R0
   ${EndIf}

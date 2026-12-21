@@ -759,7 +759,32 @@ class UninstallCleanupRuntimeTests(unittest.TestCase):
             self.assertTrue((root / "a.txt").is_file())
             self.assertTrue((root / "payload-manifest.json").is_file())
 
-    # 19. Cleanup failure reporting (file held open blocks deletion)
+    # 19. A running runtime refuses cleanup before deleting anything. The
+    # process is a copied cmd.exe under the approved root, so the check uses
+    # the executable path rather than an image name or a port.
+    def test_runtime_running_refused_before_deletion(self):
+        with tempfile.TemporaryDirectory(prefix="applymate-uninstall-running-") as tmp:
+            local = Path(tmp) / "LocalAppData"
+            root = self._make_install(local, {"a.txt": b"alpha"})
+            fake = root / "ApplyMate.exe"
+            shutil.copy2(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe", fake)
+            process = subprocess.Popen(
+                [str(fake), "/c", "ping", "-n", "30", "127.0.0.1"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            try:
+                time.sleep(0.5)
+                result = self._run_cleanup(root, local, "-Fast")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("cleanup_refused=runtime_running", result.stdout)
+                self.assertTrue((root / "a.txt").is_file())
+            finally:
+                process.kill()
+                process.wait(timeout=10)
+
+    # 20. Cleanup failure reporting (file held open blocks deletion)
     def test_deletion_failure_reported_as_partial(self):
         with tempfile.TemporaryDirectory(prefix="applymate-uninstall-locked-") as tmp:
             local = Path(tmp) / "LocalAppData"
@@ -1384,9 +1409,9 @@ class UpgradeTransactionTests(unittest.TestCase):
             self.assertIn("rollback_already_completed", second.stdout)
             self.assertEqual((root / "version.txt").read_text().strip(), "old")
 
-    # A leftover staging tree blocks a fresh Prepare until it is cleared
-    # (documented fixture reset); the restored root stays intact meanwhile.
-    def test_leftover_staging_blocks_reprepare(self):
+    # A leftover staging tree from an interrupted transaction is preserved as
+    # a dated sibling; it must not block the next upgrade forever.
+    def test_leftover_staging_is_preserved_and_reprepare_succeeds(self):
         with tempfile.TemporaryDirectory(prefix="applymate-tx-restage-") as tmp:
             local = Path(tmp) / "LocalAppData"
             appdata = Path(tmp) / "AppData"
@@ -1396,10 +1421,184 @@ class UpgradeTransactionTests(unittest.TestCase):
             (Path(staging) / "app" / "backend" / "artisan").write_bytes(b"tampered")
             self.assertEqual(self._run("Commit", local, appdata, "-StagingDir", staging).returncode, 3)
             self.assertEqual(self._run("Rollback", local, appdata).returncode, 0)
-            again, _ = self._prepare(local, appdata)
-            self.assertEqual(again.returncode, 2, again.stdout + again.stderr)
-            self.assertIn("staging_exists", again.stdout)
+            again, staging2 = self._prepare(local, appdata)
+            self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+            self.assertIn("staging_preserved=", again.stdout)
+            preserved = list((local / "Programs").glob("ApplyMate.staging-preserved-*"))
+            self.assertEqual(len(preserved), 1, again.stdout)
+            self.assertTrue((preserved[0] / "app" / "backend" / "artisan").is_file())
+            self.assertEqual(staging2, str(self._staging_path(local)))
+            self.assertTrue(Path(staging2).is_dir())
+            self.assertFalse(root.exists())
+            self.assertEqual((self._rollback_path(local) / "version.txt").read_text().strip(), "old")
+
+    def test_repeated_upgrade_preserves_existing_rollback(self):
+        with tempfile.TemporaryDirectory(prefix="applymate-tx-repeat-") as tmp:
+            local = Path(tmp) / "LocalAppData"
+            appdata = Path(tmp) / "AppData"
+            root, _ = self._old_tree(local, appdata)
+            first, staging = self._prepare(local, appdata)
+            self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+            first_journal, _ = self._journal(appdata)
+            self._new_tree(Path(staging), "new")
+            commit = self._run("Commit", local, appdata, "-StagingDir", staging)
+            self.assertEqual(commit.returncode, 0, commit.stdout + commit.stderr)
+            self.assertEqual((self._rollback_path(local) / "version.txt").read_text().strip(), "old")
+
+            second, staging2 = self._prepare(local, appdata)
+            self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+            self.assertIn("rollback_preserved=", second.stdout)
+            preserved = list((local / "Programs").glob("ApplyMate.rollback-preserved-*"))
+            self.assertEqual(len(preserved), 1, second.stdout)
+            self.assertEqual((preserved[0] / "version.txt").read_text().strip(), "old")
+            self.assertEqual((self._rollback_path(local) / "version.txt").read_text().strip(), "new")
+            self.assertTrue(Path(staging2).is_dir())
+            second_journal, _ = self._journal(appdata)
+            self.assertNotEqual(first_journal["transaction_id"], second_journal["transaction_id"])
+            self.assertFalse(second_journal.get("activated"))
+            self.assertFalse(second_journal.get("confirmed"))
+
+    def test_incomplete_root_refuses_before_consuming_rollback(self):
+        with tempfile.TemporaryDirectory(prefix="applymate-tx-incomplete-") as tmp:
+            local = Path(tmp) / "LocalAppData"
+            appdata = Path(tmp) / "AppData"
+            root, _ = self._old_tree(local, appdata)
+            rollback = self._rollback_path(local)
+            rollback.mkdir(parents=True)
+            (rollback / "keep.txt").write_bytes(b"keep")
+            (root / "version.txt").unlink()
+            result, _ = self._prepare(local, appdata)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("upgrade_refused=install_incomplete", result.stdout)
+            self.assertTrue((rollback / "keep.txt").is_file())
+            self.assertTrue(root.is_dir())
+
+    def test_preflight_rollback_does_not_replace_a_good_root(self):
+        with tempfile.TemporaryDirectory(prefix="applymate-tx-preflight-rollback-") as tmp:
+            local = Path(tmp) / "LocalAppData"
+            appdata = Path(tmp) / "AppData"
+            root, state = self._old_tree(local, appdata)
+            rollback = self._rollback_path(local)
+            rollback.mkdir(parents=True)
+            (rollback / "stale.txt").write_bytes(b"stale")
+            (state / "upgrade-transaction.json").write_text(json.dumps({
+                "state": "PREFLIGHT_PASSED",
+                "rollback": str(rollback),
+                "transaction_id": "0123456789abcdef",
+            }), encoding="utf-8")
+            result = self._run("Rollback", local, appdata)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("rollback_noop=backup_not_created", result.stdout)
             self.assertEqual((root / "version.txt").read_text().strip(), "old")
+            self.assertTrue((rollback / "stale.txt").is_file())
+
+    def test_inert_preflight_journal_does_not_block_next_prepare(self):
+        with tempfile.TemporaryDirectory(prefix="applymate-tx-inert-") as tmp:
+            local = Path(tmp) / "LocalAppData"
+            appdata = Path(tmp) / "AppData"
+            root, state = self._old_tree(local, appdata)
+            rollback = self._rollback_path(local)
+            rollback.mkdir(parents=True)
+            (rollback / "stale.txt").write_bytes(b"stale")
+            (state / "upgrade-transaction.json").write_text(json.dumps({
+                "state": "PREFLIGHT_PASSED",
+                "rollback": str(rollback),
+                "transaction_id": "0123456789abcdef",
+            }), encoding="utf-8")
+            result, staging = self._prepare(local, appdata)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("rollback_preserved=", result.stdout)
+            self.assertTrue(Path(staging).is_dir())
+            journal, _ = self._journal(appdata)
+            self.assertEqual(journal["state"], "STAGING_READY")
+            self.assertNotEqual(journal["transaction_id"], "0123456789abcdef")
+            self.assertEqual((self._rollback_path(local) / "version.txt").read_text().strip(), "old")
+
+    def test_prepare_waits_for_lingering_root_process_before_rename(self):
+        with tempfile.TemporaryDirectory(prefix="applymate-tx-quiesce-") as tmp:
+            local = Path(tmp) / "LocalAppData"
+            appdata = Path(tmp) / "AppData"
+            root, _ = self._old_tree(local, appdata)
+            hold = root / "app" / "worker" / "hold.exe"
+            shutil.copy2(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe", hold)
+            write_manifest(root, generate(root, "old", [
+                "installer/verify_payload.ps1",
+                "installer/migrate-runtime-data.ps1",
+                "version.txt",
+                "app/backend/artisan",
+                "app/worker/runtime_orchestrator.py",
+                "app/worker/hold.exe",
+            ]))
+            process = subprocess.Popen(
+                [str(hold), "/c", "ping", "-n", "4", "127.0.0.1"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            try:
+                result, staging = self._prepare(local, appdata)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(process.poll(), 0)
+                self.assertTrue(Path(staging).is_dir())
+                self.assertEqual(
+                    (self._rollback_path(local) / "version.txt").read_text().strip(), "old"
+                )
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=10)
+
+    def test_prepare_force_closes_hung_windowless_gui_before_rename(self):
+        with tempfile.TemporaryDirectory(prefix="applymate-tx-hung-gui-") as tmp:
+            local = Path(tmp) / "LocalAppData"
+            appdata = Path(tmp) / "AppData"
+            root, _ = self._old_tree(local, appdata)
+            gui = root / "ApplyMate.exe"
+            shutil.copy2(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe", gui)
+            write_manifest(root, generate(root, "old", [
+                "installer/verify_payload.ps1",
+                "installer/migrate-runtime-data.ps1",
+                "version.txt",
+                "app/backend/artisan",
+                "app/worker/runtime_orchestrator.py",
+                "ApplyMate.exe",
+            ]))
+            process = subprocess.Popen(
+                [str(gui), "/c", "ping", "-n", "90", "127.0.0.1"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            try:
+                result, staging = self._prepare(local, appdata)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("application_closed_forcefully=true", result.stdout)
+                self.assertTrue(Path(staging).is_dir())
+                self.assertEqual(
+                    (self._rollback_path(local) / "version.txt").read_text().strip(), "old"
+                )
+                self.assertIsNotNone(process.wait(timeout=10), "hung shell was not terminated")
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=10)
+
+    def test_preflight_journal_with_missing_root_still_refuses(self):
+        with tempfile.TemporaryDirectory(prefix="applymate-tx-preflight-missing-") as tmp:
+            local = Path(tmp) / "LocalAppData"
+            appdata = Path(tmp) / "AppData"
+            root, state = self._old_tree(local, appdata)
+            rollback = self._rollback_path(local)
+            root.rename(rollback)
+            (state / "upgrade-transaction.json").write_text(json.dumps({
+                "state": "PREFLIGHT_PASSED",
+                "rollback": str(rollback),
+                "transaction_id": "0123456789abcdef",
+            }), encoding="utf-8")
+            result, _ = self._prepare(local, appdata)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("upgrade_refused=incomplete_transaction", result.stdout)
+            self.assertTrue((rollback / "version.txt").is_file())
 
     # 2-3. Successful upgrade and old-version preservation
     def test_successful_upgrade_preserves_old_and_activates_new(self):
@@ -1646,8 +1845,12 @@ class UpgradeTransactionTests(unittest.TestCase):
             self.assertIn("Abort", nsi[call_at:call_at + 60])
         build_payload_text = (SRC / "packaging" / "build_payload.py").read_text(encoding="utf-8")
         self.assertIn("upgrade-transaction.ps1", build_payload_text)
+        # The transaction invokes installer\migrate-runtime-data.ps1 for legacy
+        # in-install runtime data; it must be staged in the payload too.
+        self.assertIn("migrate-runtime-data.ps1", build_payload_text)
         allowlist_text = (SRC / "packaging" / "allowlist.py").read_text(encoding="utf-8")
         self.assertIn("installer/upgrade-transaction.ps1", allowlist_text)
+        self.assertIn("installer/migrate-runtime-data.ps1", allowlist_text)
 
     # Staging derivation arithmetic: the NSIS strip length must equal the
     # full length of the final root directory name ("ApplyMate", 9 chars),

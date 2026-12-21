@@ -29,6 +29,7 @@ APPROVED_PATTERNS = [
     "installer/provision_worker_hmac_secret.ps1",
     "installer/uninstall_cleanup.ps1",
     "installer/upgrade-transaction.ps1",
+    "installer/migrate-runtime-data.ps1",
     "installer/lifecycle/*.ps1",
     # Laravel backend (authoritative tree, staged at app/backend)
     "app/backend/artisan",

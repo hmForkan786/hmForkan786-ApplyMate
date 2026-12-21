@@ -33,6 +33,7 @@ INSTALLER_FILES = (
     ("lifecycle/provision_worker_hmac_secret.ps1", "installer/provision_worker_hmac_secret.ps1"),
     ("lifecycle/uninstall_cleanup.ps1", "installer/uninstall_cleanup.ps1"),
     ("lifecycle/upgrade-transaction.ps1", "installer/upgrade-transaction.ps1"),
+    ("lifecycle/migrate-runtime-data.ps1", "installer/migrate-runtime-data.ps1"),
     ("applymate-launch.cmd", "ApplyMate.cmd"),
     ("applymate-launch.ps1", "ApplyMate-launch.ps1"),
     ("applymate.ico", "ApplyMate.ico"),

@@ -258,13 +258,12 @@ class StartupOrderTests(unittest.TestCase):
 
 
 class PhpExtensionArgsTests(unittest.TestCase):
-    def test_helper_returns_extension_dir_and_required_dlls(self):
+    def test_helper_returns_only_extension_dir_to_avoid_duplicate_modules(self):
         php = Path(r"C:\ApplyMate\runtime\php\php.exe")
         args = ro.php_extension_args(php)
-        self.assertEqual(args[:2], ["-d", "extension_dir=" + str(php.parent / "ext")])
-        for name in ro.PHP_EXTERNAL_EXTENSIONS:
-            self.assertIn(f"extension={name}", args)
-        self.assertEqual(len(args), 2 + 2 * len(ro.PHP_EXTERNAL_EXTENSIONS))
+        self.assertEqual(args, ["-d", "extension_dir=" + str(php.parent / "ext")])
+        self.assertIn("mbstring", ro.PHP_EXTERNAL_EXTENSIONS)
+        self.assertIn("curl", ro.PHP_EXTERNAL_EXTENSIONS)
 
     def test_laravel_args_raise_upload_limits_for_source_import(self):
         php = Path(r"C:\ApplyMate\runtime\php\php.exe")
@@ -279,6 +278,13 @@ class PhpExtensionArgsTests(unittest.TestCase):
         ]:
             self.assertIn(f"{key}={value}", args)
 
+    def test_long_running_cli_args_disable_execution_time_cap(self):
+        php = Path(r"C:\ApplyMate\runtime\php\php.exe")
+        args = ro.php_laravel_args(php, long_running=True)
+        self.assertIn("max_execution_time=0", args)
+        self.assertNotIn("max_execution_time=120", args)
+        self.assertIn("max_input_time=120", args)
+
 
 class LaravelLaunchTests(unittest.TestCase):
     def setUp(self):
@@ -292,7 +298,7 @@ class LaravelLaunchTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_launch_enables_required_php_extensions(self):
+    def test_launch_sets_extension_directory_and_limits(self):
         with mock.patch.object(self.orchestrator, "owned", return_value=None), \
              mock.patch.object(ro, "select_port", return_value=8080), \
              mock.patch.object(ro.subprocess, "Popen", return_value=FakeProcess()) as popen, \
@@ -302,9 +308,7 @@ class LaravelLaunchTests(unittest.TestCase):
         args = popen.call_args[0][0]
         self.assertEqual(args[0], str(self.paths["php"]))
         self.assertIn("extension_dir=" + str(self.paths["php"].parent / "ext"), args)
-        for name in ro.PHP_EXTERNAL_EXTENSIONS:
-            self.assertIn(f"extension={name}", args)
-            self.assertLess(args.index(f"extension={name}"), args.index("-S"))
+        self.assertNotIn("extension=mbstring", args)
         for key_value in ("upload_max_filesize=10M", "post_max_size=12M"):
             self.assertIn(key_value, args)
             self.assertLess(args.index(key_value), args.index("-S"))
@@ -356,6 +360,7 @@ class QueueAndSchedulerLaunchTests(unittest.TestCase):
         self.assertIn("artisan", args)
         self.assertIn("queue:work", args)
         self.assertIn("database", args)
+        self.assertIn("max_execution_time=0", args)
         self.assertIn("upload_max_filesize=10M", args)
         self.assertIn("post_max_size=12M", args)
         env = popen.call_args[1]["env"]
@@ -370,6 +375,7 @@ class QueueAndSchedulerLaunchTests(unittest.TestCase):
         args = popen.call_args[0][0]
         self.assertIn("artisan", args)
         self.assertIn("schedule:work", args)
+        self.assertIn("max_execution_time=0", args)
         self.assertEqual(self.orchestrator.status.components["scheduler"]["state"], ro.RUNNING)
 
     def test_unstable_queue_worker_is_terminated_and_fails(self):
@@ -395,7 +401,7 @@ class LaravelMigrationTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_migration_enables_required_php_extensions(self):
+    def test_migration_uses_extension_dir_and_disables_execution_time_cap(self):
         check = mock.Mock(returncode=0, stdout="0\n")
         completed = mock.Mock(returncode=0, stdout="", stderr="")
         with mock.patch.object(ro, "query_mariadb", return_value=check), \
@@ -404,9 +410,8 @@ class LaravelMigrationTests(unittest.TestCase):
         args = run.call_args[0][0]
         self.assertEqual(args[0], str(self.paths["php"]))
         self.assertIn("extension_dir=" + str(self.paths["php"].parent / "ext"), args)
-        for name in ro.PHP_EXTERNAL_EXTENSIONS:
-            self.assertIn(f"extension={name}", args)
-            self.assertLess(args.index(f"extension={name}"), args.index("artisan"))
+        self.assertNotIn("extension=mbstring", args)
+        self.assertIn("max_execution_time=0", args)
         for key_value in ("upload_max_filesize=10M", "post_max_size=12M"):
             self.assertIn(key_value, args)
             self.assertLess(args.index(key_value), args.index("artisan"))
@@ -424,6 +429,25 @@ class LaravelMigrationTests(unittest.TestCase):
         args = run.call_args[0][0]
         self.assertIn("artisan", args)
         self.assertIn("migrate", args)
+
+    def test_stale_bootstrap_cache_is_cleared_before_migration(self):
+        # Regression: persistent user-data caches generated by an older
+        # vendor tree must not break boot after an upgrade removes packages.
+        cache = self.orchestrator.runtime_data_paths()["bootstrap_cache"]
+        cache.mkdir(parents=True, exist_ok=True)
+        stale = [cache / name for name in ("packages.php", "services.php", "config.php")]
+        for path in stale:
+            path.write_text("<?php return [];", encoding="utf-8")
+        keep = cache / "unrelated.txt"
+        keep.write_text("keep", encoding="utf-8")
+        check = mock.Mock(returncode=0, stdout="1\n")
+        completed = mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch.object(ro, "query_mariadb", return_value=check), \
+             mock.patch.object(ro.subprocess, "run", return_value=completed):
+            self.assertTrue(self.orchestrator.migrate_if_required(self.paths))
+        for path in stale:
+            self.assertFalse(path.exists(), path.name)
+        self.assertTrue(keep.exists())
 
 
 class MariaDbStartupTests(unittest.TestCase):

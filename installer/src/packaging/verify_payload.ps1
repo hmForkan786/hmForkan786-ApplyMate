@@ -1,5 +1,8 @@
 param(
-    [Parameter(Mandatory = $true)][string]$InstallDir
+    [Parameter(Mandatory = $true)][string]$InstallDir,
+    # Optional: tolerate Python bytecode caches in an installed tree. Staged
+    # payload verification (the installer's integrity gate) never sets this.
+    [switch]$AllowRuntimeFiles
 )
 
 # Long-path-safe integrity verification for Windows PowerShell 5.1 (.NET Framework 4.8).
@@ -86,6 +89,12 @@ function Normalize-ManifestPath([string]$Path) {
     return $p
 }
 
+function Test-RuntimeFile([string]$RelativePath) {
+    if ($RelativePath -match '(^|\\)__pycache__\\') { return $true }
+    if ($RelativePath -match '\.py[co]$') { return $true }
+    return $false
+}
+
 $expected = @{}
 foreach ($entry in $entries) {
     $rel = Normalize-ManifestPath ([string]$entry.path)
@@ -114,6 +123,10 @@ foreach ($entry in $entries) {
 }
 
 $sha = [System.Security.Cryptography.SHA256]::Create()
+# A 1 MiB read buffer avoids the many tiny reads that HashAlgorithm.ComputeHash
+# performs internally. On the 1.16 GB payload this cuts verification from
+# several minutes to seconds while keeping the same SHA-256 contract.
+$hashBuffer = New-Object byte[] (1024 * 1024)
 try {
     foreach ($rel in $expected.Keys) {
         $entry = $expected[$rel]
@@ -128,7 +141,12 @@ try {
         $stream = [System.IO.File]::OpenRead($target)
         try {
             $length = $stream.Length
-            $actual = [System.BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+            $sha.Initialize()
+            while (($read = $stream.Read($hashBuffer, 0, $hashBuffer.Length)) -gt 0) {
+                [void]$sha.TransformBlock($hashBuffer, 0, $read, $null, 0)
+            }
+            [void]$sha.TransformFinalBlock($hashBuffer, 0, 0)
+            $actual = [System.BitConverter]::ToString($sha.Hash).Replace('-', '').ToLowerInvariant()
         } finally {
             $stream.Dispose()
         }
@@ -163,6 +181,7 @@ while ($stack.Count -gt 0) {
         }
         if ($rel -eq 'payload-manifest.json' -or $rel -eq 'Uninstall.exe') { continue }
         if (-not $expected.ContainsKey($rel)) {
+            if ($AllowRuntimeFiles -and (Test-RuntimeFile $rel)) { continue }
             Fail 1 "unmanifested file: $rel"
         }
     }

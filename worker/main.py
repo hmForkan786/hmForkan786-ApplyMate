@@ -306,6 +306,38 @@ def _classify_exception(exc: Exception) -> tuple[str, str]:
     return "unexpected", "Unexpected worker error."
 
 
+def _launch_browser(p):
+    """Launch headless Chromium, using the bundled runtime when present.
+
+    Slim installations omit the bundled browser payload and fall back to the
+    system Microsoft Edge (preinstalled on Windows) or Google Chrome through
+    Playwright's channel support. ``PLAYWRIGHT_CHANNEL`` can pin a channel.
+    """
+    channel = os.getenv("PLAYWRIGHT_CHANNEL", "").strip()
+    if channel:
+        return p.chromium.launch(headless=HEADLESS, channel=channel)
+    executable = ""
+    try:
+        executable = p.chromium.executable_path
+    except Exception:
+        executable = ""
+    if not executable or os.path.isfile(executable):
+        try:
+            return p.chromium.launch(headless=HEADLESS)
+        except PlaywrightError as exc:
+            if "executable doesn't exist" not in str(exc).lower():
+                raise
+    last_error = None
+    for candidate in ("msedge", "chrome"):
+        try:
+            return p.chromium.launch(headless=HEADLESS, channel=candidate)
+        except PlaywrightError as exc:
+            last_error = exc
+    if last_error is not None:
+        raise last_error
+    raise PlaywrightError("No bundled Chromium and no system Edge/Chrome browser is available.")
+
+
 @app.get("/health")
 def health():
     return {
@@ -438,7 +470,7 @@ def render_page(req: RenderRequest, x_worker_token: str = Header(default="")):
     limit = max(1024, min(int(req.max_bytes), 4 * 1024 * 1024))
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=HEADLESS)
+            browser = _launch_browser(p)
             try:
                 context = browser.new_context()
                 page = context.new_page()
@@ -543,7 +575,7 @@ def _execute_task(req: TaskRequest):
         browser = None
         try:
             with sync_playwright() as p:
-                browser = p.chromium.launch(headless=HEADLESS)
+                browser = _launch_browser(p)
                 context = browser.new_context()
                 page = context.new_page()
                 page.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)

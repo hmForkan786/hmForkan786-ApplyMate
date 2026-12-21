@@ -43,10 +43,12 @@ WORKER_TIMEOUT_S = 60
 MAX_ATTEMPTS = 2
 
 # Composer's ext-* requirements are mostly compiled into the packaged PHP.
-# These DLLs are shipped in runtime/php/ext and must be enabled explicitly.
-# pdo_mysql is a runtime requirement for Laravel's MySQL connection even
-# though it is not declared as a Composer package requirement.
-PHP_EXTERNAL_EXTENSIONS = ("fileinfo", "mbstring", "openssl", "pdo_mysql", "zip", "sodium")
+# These DLLs are shipped in runtime/php/ext and enabled by runtime/php/php.ini.
+# The ini file is authoritative because Laravel spawns nested PHP processes
+# (for example schedule:work -> schedule:run via PHP_BINARY) that do not
+# inherit CLI -d flags. pdo_mysql is a runtime requirement for Laravel's MySQL
+# connection even though it is not declared as a Composer package requirement.
+PHP_EXTERNAL_EXTENSIONS = ("fileinfo", "mbstring", "openssl", "pdo_mysql", "zip", "sodium", "curl")
 
 # Source import accepts files up to 10 MB (SourceImportService::MAX_BYTES).
 # The packaged PHP defaults are upload_max_filesize=2M / post_max_size=8M, so
@@ -62,18 +64,23 @@ PHP_LARAVEL_INI = (
 
 
 def php_extension_args(php_path: Path) -> list[str]:
-    """Return -d flags for the packaged PHP extension DLLs Laravel needs."""
+    """Point the packaged PHP at its extension directory.
+
+    Modules themselves are enabled by runtime/php/php.ini so nested PHP
+    processes (such as schedule:run) load them too. Repeating the extension
+    list with -d here would load each module twice and emit startup warnings.
+    """
     extension_dir = php_path.parent / "ext"
-    args = ["-d", f"extension_dir={extension_dir}"]
-    for name in PHP_EXTERNAL_EXTENSIONS:
-        args.extend(["-d", f"extension={name}"])
-    return args
+    return ["-d", f"extension_dir={extension_dir}"]
 
 
-def php_laravel_args(php_path: Path) -> list[str]:
+def php_laravel_args(php_path: Path, long_running: bool = False) -> list[str]:
     """Return the full packaged-PHP CLI flags for Laravel server and workers."""
     args = ["-d", "opcache.enable_cli=0", *php_extension_args(php_path)]
     for key, value in PHP_LARAVEL_INI:
+        if long_running and key == "max_execution_time":
+            # CLI workers and migrations must survive past the HTTP request cap.
+            value = "0"
         args.extend(["-d", f"{key}={value}"])
     return args
 
@@ -728,6 +735,20 @@ class Orchestrator:
         for directory in self.runtime_data_paths().values():
             directory.mkdir(parents=True, exist_ok=True)
 
+    def clear_stale_bootstrap_cache(self) -> None:
+        """Drop Laravel's generated manifests before the next boot.
+
+        The cache lives in persistent user data, while the package and
+        provider lists are derived from the installed vendor tree. After an
+        upgrade changes Composer packages, cached manifests can reference
+        providers that no longer exist and abort every artisan command before
+        Laravel can rebuild them. Removing the generated files lets Laravel
+        regenerate them from the current installation during migration.
+        """
+        cache = self.runtime_data_paths()["bootstrap_cache"]
+        for name in ("config.php", "events.php", "packages.php", "routes-v7.php", "services.php"):
+            (cache / name).unlink(missing_ok=True)
+
     def migrate_if_required(self, paths: dict[str, Path]) -> bool:
         """Run pending migrations on every start (idempotent).
 
@@ -738,6 +759,7 @@ class Orchestrator:
         database is already up to date.
         """
         self.prepare_directories(paths)
+        self.clear_stale_bootstrap_cache()
         port = self.pids.get("mariadb_port")
         check = query_mariadb(
             paths["client"], port,
@@ -751,7 +773,7 @@ class Orchestrator:
         environment.update(self.laravel_path_environment())
         environment.update(self.laravel_environment())
         result = subprocess.run(
-            [str(paths["php"]), *php_laravel_args(paths["php"]),
+            [str(paths["php"]), *php_laravel_args(paths["php"], long_running=True),
              "artisan", "migrate", "--force"],
             cwd=str(paths["backend"]), env=environment, capture_output=True, text=True, timeout=900,
         )
@@ -805,8 +827,8 @@ class Orchestrator:
             raise StartupError("mariadb_port_missing")
         backend_port = select_port(LARAVEL_PORTS)
         environment = self.laravel_child_environment()
-        # The packaged PHP ships without a php.ini. Enable the extension DLLs
-        # Laravel needs (database, mbstring, TLS, fileinfo) explicitly.
+        # PHP modules and request limits are enabled by php.ini and the explicit
+        # -d flags so the server behaves identically regardless of php.ini state.
         child = subprocess.Popen(
             [str(paths["php"]), *php_laravel_args(paths["php"]),
              "-S", f"127.0.0.1:{backend_port}", "-t", "public", "server.php"],
@@ -933,7 +955,7 @@ class Orchestrator:
             self.status.set(component, RUNNING, "reused verified instance")
             return existing
         child = subprocess.Popen(
-            [str(paths["php"]), *php_laravel_args(paths["php"]), *arguments],
+            [str(paths["php"]), *php_laravel_args(paths["php"], long_running=True), *arguments],
             cwd=str(paths["backend"]), env=self.laravel_child_environment(),
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
